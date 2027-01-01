@@ -222,14 +222,17 @@ pub fn split_file(
     })
 }
 
-fn parse_part(path: &Path) -> Result<(&str, u64)> {
-    let name = path
-        .file_name()
+fn parse_part(path: &Path) -> Result<(&OsStr, u64)> {
+    let invalid_name = || Error::invalid("Filename must match *.partN-total");
+    let name = Path::new(path.file_name().ok_or_else(invalid_name)?);
+    // The splitter appends a final extension to the native filename. Only
+    // that suffix has a textual grammar; never decode or rebuild the stem.
+    let base = name.file_stem().ok_or_else(invalid_name)?;
+    let tail = name
+        .extension()
         .and_then(OsStr::to_str)
-        .ok_or_else(|| Error::invalid("Part filename is not valid UTF-8"))?;
-    let (base, tail) = name
-        .rsplit_once(".part")
-        .ok_or_else(|| Error::invalid("Filename must match *.partN-total"))?;
+        .and_then(|extension| extension.strip_prefix("part"))
+        .ok_or_else(invalid_name)?;
     let (index, count) = tail
         .split_once('-')
         .ok_or_else(|| Error::invalid("Filename must match *.partN-total"))?;
@@ -326,7 +329,7 @@ pub fn merge_parts(
     prepare_merge_capacity(count, parent, &target)?;
     let directory = OutputDirectory::open(parent)?;
     let names: Vec<OsString> = (1..=count)
-        .map(|index| OsString::from(format!("{base}.part{index}-{count}")))
+        .map(|index| append(base, format!(".part{index}-{count}")))
         .collect();
     let mut parts = Vec::with_capacity(names.len());
     let mut snapshots = Vec::with_capacity(names.len());
@@ -340,7 +343,7 @@ pub fn merge_parts(
         snapshots.push((file_identity(&file)?, metadata));
         parts.push(file);
     }
-    let checksum_name = OsString::from(format!("{base}.sha1"));
+    let checksum_name = append(base, ".sha1");
     let mut checksum = match directory.open_read(&checksum_name) {
         Ok(file) => Some(file),
         Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
