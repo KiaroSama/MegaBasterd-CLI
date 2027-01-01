@@ -205,25 +205,28 @@ fn args(values: &[&str]) -> Vec<OsString> {
 #[cfg(test)]
 mod media_input_tests {
     use super::{media_format, media_input_options};
+    use crate::error::Result;
 
     #[test]
-    fn mpeg_extensions_allow_only_program_and_elementary_demuxers() {
+    fn mpeg_extensions_allow_only_program_and_elementary_demuxers() -> Result<()> {
         for extension in ["mpg", "mpeg"] {
-            let (format, video) = media_format(extension).unwrap();
+            let (format, video) = media_format(extension)?;
             assert!(video);
             assert_eq!(
                 media_input_options(extension, format),
                 ["-format_whitelist", "mpeg,mpegvideo"]
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn other_formats_keep_their_forced_demuxer() {
+    fn other_formats_keep_their_forced_demuxer() -> Result<()> {
         for extension in ["vob", "ts", "mp4", "mkv", "mp3", "wav"] {
-            let (format, _) = media_format(extension).unwrap();
+            let (format, _) = media_format(extension)?;
             assert_eq!(media_input_options(extension, format), ["-f", format]);
         }
+        Ok(())
     }
 }
 
