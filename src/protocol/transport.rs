@@ -460,7 +460,7 @@ impl Reply {
         let mut read_failed = false;
         let reader: Box<dyn Read + '_> = match encoding.as_str() {
             "" | "identity" => Box::new(&mut self.response),
-            "gzip" => Box::new(flate2::read::GzDecoder::new(BodyReadFailure {
+            "gzip" => Box::new(flate2::read::MultiGzDecoder::new(BodyReadFailure {
                 response: &mut self.response,
                 failed: &mut read_failed,
             })),
@@ -500,6 +500,109 @@ mod dlc_tests;
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::io::{self, Cursor, Write};
+
+    fn gzip_member(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn fixture_reply(body: Vec<u8>, encoding: &str) -> Reply {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::CONTENT_LENGTH,
+            body.len().to_string().parse().unwrap(),
+        );
+        headers.insert(reqwest::header::CONTENT_ENCODING, encoding.parse().unwrap());
+        Reply::test_response(HttpResponse::streamed(
+            reqwest::StatusCode::OK,
+            headers,
+            Cursor::new(body),
+        ))
+    }
+
+    #[test]
+    fn gzip_response_decodes_all_members_and_keeps_aggregate_bounds() {
+        // RFC 1952 allows consecutive independent gzip members.
+        let expected = br#"{"message":"two members"}"#;
+        let mut split = gzip_member(br#"{"message":"two "#);
+        split.extend(gzip_member(br#"members"}"#));
+        let decoded = fixture_reply(split.clone(), "GZip").bytes(1024).unwrap();
+        assert_eq!(decoded, expected);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(),
+            serde_json::json!({"message": "two members"})
+        );
+        assert_eq!(
+            fixture_reply(gzip_member(expected), "gzip")
+                .bytes(1024)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            fixture_reply(expected.to_vec(), "identity")
+                .bytes(1024)
+                .unwrap(),
+            expected
+        );
+        assert!(matches!(
+            fixture_reply(split.clone(), "gzip").bytes(split.len() as u64 - 1),
+            Err(Error::Protocol(message)) if message == "Remote response exceeds its size limit"
+        ));
+
+        let mut combined = gzip_member(&[b'a'; 512]);
+        combined.extend(gzip_member(&[b'b'; 512]));
+        assert!(combined.len() < 900);
+        assert!(matches!(
+            fixture_reply(combined.clone(), "gzip").bytes(900),
+            Err(Error::Protocol(message)) if message == "Decoded response exceeds its size limit"
+        ));
+        let mut output = vec![b'a'; 512];
+        output.extend([b'b'; 512]);
+        assert_eq!(
+            fixture_reply(combined, "gzip").bytes(1024).unwrap(),
+            output
+        );
+
+        // The first member is valid; a bad checksum in the later member
+        // must not be accepted as a successful (truncated) response.
+        let mut corrupt = split;
+        let checksum = corrupt.len() - 8;
+        corrupt[checksum] ^= 1;
+        assert!(matches!(
+            fixture_reply(corrupt, "gzip").bytes(1024),
+            Err(Error::Protocol(message))
+                if message == "Remote response contains invalid or truncated gzip data"
+        ));
+    }
+
+    #[test]
+    fn gzip_later_member_body_read_failure_is_not_a_decoder_protocol_error() {
+        struct BrokenBody;
+        impl Read for BrokenBody {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "synthetic body read failure",
+                ))
+            }
+        }
+
+        let mut headers = HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_ENCODING, "gzip".parse().unwrap());
+        let body = Cursor::new(gzip_member(b"first member")).chain(BrokenBody);
+        let mut reply = Reply::test_response(HttpResponse::streamed(
+            reqwest::StatusCode::OK,
+            headers,
+            body,
+        ));
+        assert!(matches!(
+            reply.bytes(1024),
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::ConnectionReset
+        ));
+    }
+
     #[test]
     fn source_service_redirects_preserve_post_but_api_redirects_are_refused() {
         let initial = Url::parse("https://service.example/api").unwrap();
