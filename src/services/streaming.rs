@@ -175,7 +175,13 @@ impl StreamServer {
             headers.push(("Content-Length", info.size.to_string()));
             return http::reply(stream, 200, &headers, b"");
         }
-        let range = match ranges::request_range(request.header("range"), info.size) {
+        // This server does not advertise an ETag or Last-Modified validator.
+        // An If-Range condition therefore cannot match; RFC 9110 requires the
+        // Range field to be ignored and the complete representation returned.
+        let range_header = request
+            .header("range")
+            .filter(|_| request.header("if-range").is_none());
+        let range = match ranges::request_range(range_header, info.size) {
             Ok(range) => range,
             Err(ranges::RequestRangeError::Malformed) => {
                 return http::reply(stream, 400, &headers, b"");
@@ -197,9 +203,7 @@ impl StreamServer {
         };
         let key = keys::unpack_file_key(&wire::bytes_to_a32(&info.raw_key))?;
         let mut cipher = wire::MegaCtr::at_offset(key.aes_key.as_slice(), &key.nonce, range.start)?;
-        let partial = request
-            .header("range")
-            .is_some_and(|header| !header.is_empty());
+        let partial = range_header.is_some_and(|header| !header.is_empty());
         let length = range.length()?;
         headers.push(("Content-Length", length.to_string()));
         if partial {
@@ -345,6 +349,9 @@ fn pump(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "streaming_if_range_tests.rs"]
+mod if_range_tests;
 #[cfg(test)]
 #[path = "streaming_peer_tests.rs"]
 mod peer_tests;
