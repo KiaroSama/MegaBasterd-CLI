@@ -118,21 +118,39 @@ impl ConfigStore {
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
-        self.update(|config| config.set_text(key, value))
+        self.update(key, |config| config.set_text(key, value))
     }
 
     pub fn unset(&self, key: &str) -> Result<()> {
-        self.update(|config| config.unset(key))
+        self.update(key, |config| config.unset(key))
     }
 
-    fn update(&self, change: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
+    fn update(&self, key: &str, change: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
         let locked = self.store.lock()?;
-        let mut config = match Self::stored_value(&locked)? {
-            Some(value) => Config::from_value(value)?.0,
+        let stored = Self::stored_value(&locked)?;
+        let mut config = match &stored {
+            Some(value) => Config::from_value(value.clone())?.0,
             None => Config::default(),
         };
         change(&mut config)?;
-        locked.save(&config)
+        let Some(stored) = stored else {
+            return locked.save(&config);
+        };
+        let serde_json::Value::Object(original) = stored else {
+            return Err(Error::Corrupt("Config root is not an object".into()));
+        };
+        let mut updated = config.value()?;
+        let settings = updated
+            .as_object_mut()
+            .ok_or_else(|| Error::protocol("Config schema is invalid"))?;
+        // A single-setting edit validates against the normalized runtime
+        // configuration but leaves all other supplied values to explicit migrate.
+        for (name, value) in original {
+            if name != key {
+                settings.insert(name, value);
+            }
+        }
+        locked.save(&updated)
     }
 
     pub fn migrate(&self) -> Result<Vec<String>> {
