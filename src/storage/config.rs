@@ -125,7 +125,9 @@ fn valid(key: &str, value: &Value, default: &Value) -> bool {
         });
     }
     if matches!(key, "speed_limit_kbps" | "upload_speed_limit_kbps") {
-        return value.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0);
+        return value
+            .as_f64()
+            .is_some_and(|n| n.is_finite() && n >= 0.0 && (n * 1024.0).is_finite());
     }
     let Some(n) = value.as_u64() else {
         return false;
