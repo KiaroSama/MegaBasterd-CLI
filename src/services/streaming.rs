@@ -160,7 +160,7 @@ impl StreamServer {
         }
         if request
             .header("content-length")
-            .is_some_and(|length| length != "0")
+            .is_some_and(|length| length.is_empty() || !length.bytes().all(|byte| byte == b'0'))
         {
             return http::reply(stream, 400, &[], b"");
         }
@@ -348,6 +348,10 @@ fn pump(
 #[cfg(test)]
 #[path = "streaming_peer_tests.rs"]
 mod peer_tests;
+
+#[cfg(test)]
+#[path = "streaming_zero_length_tests.rs"]
+mod zero_length_tests;
 
 fn media_type(name: &str) -> &'static str {
     match std::path::Path::new(name)
