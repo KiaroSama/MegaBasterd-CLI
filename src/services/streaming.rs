@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,33 @@ pub fn loopback_host(host: &str) -> bool {
             .trim_matches(['[', ']'])
             .parse::<IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn localhost_bind_addresses(port: u16) -> [SocketAddr; 2] {
+    [
+        SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
+        SocketAddr::new(Ipv6Addr::LOCALHOST.into(), port),
+    ]
+}
+
+fn bind_listener(host: &str, port: u16, unauthenticated: bool) -> Result<TcpListener> {
+    if !loopback_host(host) && unauthenticated {
+        return Err(Error::invalid(
+            "A non-loopback stream requires an access token before binding",
+        ));
+    }
+    let listener = if host.eq_ignore_ascii_case("localhost") {
+        // A local-only name must not be resolved through system name services.
+        TcpListener::bind(localhost_bind_addresses(port).as_slice())?
+    } else {
+        TcpListener::bind((host.trim_matches(['[', ']']), port))?
+    };
+    if unauthenticated && !listener.local_addr()?.ip().is_loopback() {
+        return Err(Error::invalid(
+            "A non-loopback stream requires an access token",
+        ));
+    }
+    Ok(listener)
 }
 
 pub fn dialable(address: SocketAddr) -> String {
@@ -93,12 +120,8 @@ impl StreamServer {
             ));
         }
         let token = token.filter(|value| !value.is_empty());
-        if !loopback_host(host) && token.as_ref().is_none_or(|value| value.trim().is_empty()) {
-            return Err(Error::invalid(
-                "A non-loopback stream requires an access token before binding",
-            ));
-        }
-        let listener = TcpListener::bind((host.trim_matches(['[', ']']), port))?;
+        let unauthenticated = token.as_ref().is_none_or(|value| value.trim().is_empty());
+        let listener = bind_listener(host, port, unauthenticated)?;
         Ok(Self {
             listener,
             source: Mutex::new(Source {
@@ -348,6 +371,9 @@ fn pump(
 #[cfg(test)]
 #[path = "streaming_peer_tests.rs"]
 mod peer_tests;
+#[cfg(test)]
+#[path = "streaming_bind_tests.rs"]
+mod bind_tests;
 
 fn media_type(name: &str) -> &'static str {
     match std::path::Path::new(name)
