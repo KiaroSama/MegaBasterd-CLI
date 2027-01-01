@@ -215,6 +215,19 @@ fn rewind_clone(input: &mut File) -> Result<File> {
     Ok(input.try_clone()?)
 }
 
+// The selected video track can end well before the containing file (for
+// example, when an audio track continues). Only use the overall duration as
+// a compatibility fallback when ffprobe cannot report the video duration.
+fn video_duration(stream: &Value, format: &Value) -> Option<f64> {
+    let duration = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 31_536_000.0)
+    };
+    duration(&stream["duration"]).or_else(|| duration(&format["duration"]))
+}
+
 fn media_thumbnail(
     input: &mut File,
     extension: &str,
@@ -238,7 +251,7 @@ fn media_thumbnail(
         "-f",
         format,
         "-show_entries",
-        "format=duration:stream=index,codec_type,width,height:stream_disposition=attached_pic",
+        "format=duration:stream=index,codec_type,width,height,duration:stream_disposition=attached_pic",
         "-of",
         "json",
         input_url(),
@@ -293,13 +306,9 @@ fn media_thumbnail(
         .filter(|index| *index <= 1024)
         .ok_or_else(|| Error::protocol("Media stream index is invalid"))?;
     let mapping = format!("0:{index}");
-    let duration = metadata["format"]["duration"]
-        .as_str()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 31_536_000.0);
     let (seek, mut warning) = if !video {
         (0.0, None)
-    } else if let Some(duration) = duration {
+    } else if let Some(duration) = video_duration(stream, &metadata["format"]) {
         ((duration * 0.03).round(), None)
     } else {
         (0.0, Some("Video duration is unavailable; thumbnail uses the first frame instead of the 3% position.".to_owned()))
@@ -448,4 +457,42 @@ pub fn create_thumbnail(
     control.checkpoint()?;
     output.commit(&[&input])?;
     Ok(thumbnail)
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::video_duration;
+    use serde_json::json;
+
+    #[test]
+    fn selected_video_duration_precedes_valid_container_fallback() {
+        let format = json!({"duration":"60.000000"});
+        assert_eq!(
+            video_duration(&json!({"duration":"1.000000"}), &format),
+            Some(1.0)
+        );
+        assert_eq!(
+            video_duration(&json!({"duration":"60.000000"}), &format),
+            Some(60.0)
+        );
+        assert_eq!(video_duration(&json!({"duration":"0"}), &format), Some(0.0));
+        for stream in [
+            json!({}),
+            json!({"duration":null}),
+            json!({"duration":1}),
+            json!({"duration":"N/A"}),
+            json!({"duration":"NaN"}),
+            json!({"duration":"inf"}),
+            json!({"duration":"-1"}),
+            json!({"duration":"31536001"}),
+        ] {
+            assert_eq!(video_duration(&stream, &format), Some(60.0));
+        }
+        assert_eq!(
+            video_duration(&json!({"duration":"31536000"}), &json!({})),
+            Some(31_536_000.0)
+        );
+        assert_eq!(video_duration(&json!({}), &json!({"duration":"N/A"})), None);
+        assert_eq!(video_duration(&json!({}), &json!({"duration":"NaN"})), None);
+    }
 }

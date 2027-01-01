@@ -55,5 +55,36 @@ fn maintained_mp4_and_webm_decode_through_owned_seekable_input_and_produce_green
     }
 }
 
+
+#[test]
+fn video_thumbnail_uses_selected_video_duration_not_longer_audio_tail() {
+    let ffmpeg = std::env::var_os("MEGABASTERD_FFMPEG")
+        .map(PathBuf::from)
+        .expect("Native media CI must supply its verified ffmpeg/ffprobe pair");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(".ci-work/media-codecs");
+    std::fs::create_dir_all(&root).unwrap();
+    let scratch = private_tempfile::tempdir_in(root).unwrap();
+    let bytes = include_bytes!("fixtures/media/short-video-long-silence.mp4").as_slice();
+    assert_eq!(
+        hex::encode(Sha256::digest(bytes)),
+        "58630bcdf4d07ad50852aa923863db64998f3c2f45f49affe773066276d4e85b"
+    );
+    let source = scratch.path().join("one second video with audio tail.mp4");
+    std::fs::write(&source, bytes).unwrap();
+
+    // The container is 60s but the selected video is 1s. Seeking at the
+    // former 3% position (2s rounded) produces no video frame.
+    let result = generate_thumbnail(&source, Some(&ffmpeg), &Control::new()).unwrap();
+    assert_eq!((result.width, result.height), (32, 24));
+    assert!(result.jpeg.starts_with(&[0xff, 0xd8]));
+    let decoded = image::load_from_memory(&result.jpeg).unwrap();
+    assert_eq!(decoded.dimensions(), (32, 24));
+    assert_eq!(decoded.color(), image::ColorType::Rgb8);
+    for pixel in decoded.to_rgb8().pixels() {
+        assert!(pixel.0[0] <= 12 && pixel.0[1] >= 110 && pixel.0[2] <= 12);
+    }
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+}
+
 #[path = "common/private_tempfile.rs"]
 mod private_tempfile;
