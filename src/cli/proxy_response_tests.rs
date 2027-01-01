@@ -42,6 +42,41 @@ fn proxy_reader_decodes_identity_and_gzip_without_changing_utf8_or_complete_line
 }
 
 #[test]
+fn proxy_reader_preserves_complete_final_line_at_decoded_size_limit() {
+    const CAP: usize = 4 * 1024 * 1024;
+    let final_line = b"192.0.2.2:8080";
+    for encoding in [None, Some("gzip")] {
+        for size in [CAP - 1, CAP, CAP + 1] {
+            let prefix_len = size - final_line.len() - 1;
+            let mut payload = vec![b'x'; prefix_len];
+            payload.push(b'\n');
+            payload.extend_from_slice(final_line);
+            assert_eq!(payload.len(), size);
+            let wire = if encoding.is_some() {
+                let mut encoder =
+                    flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                encoder.write_all(&payload).unwrap();
+                encoder.finish().unwrap()
+            } else {
+                payload.clone()
+            };
+            let mut reply = response(encoding.map(HeaderValue::from_static), Cursor::new(wire));
+            let (actual, truncated) = read_fetch_response(&mut reply).unwrap();
+            assert_eq!(truncated, size > CAP, "{encoding:?}, {size}");
+            let expected = if size > CAP {
+                &payload[..prefix_len]
+            } else {
+                &payload[..]
+            };
+            assert!(
+                actual.as_bytes() == expected,
+                "decoded body mismatch: {encoding:?}, {size}"
+            );
+        }
+    }
+}
+
+#[test]
 fn proxy_gzip_expansion_is_capped_at_decoded_bytes_and_discards_the_partial_last_line() {
     let prefix = b"1.2.3.4:8080\n#";
     // A finite streamed compressor avoids allocating the eight-MiB decoded body.

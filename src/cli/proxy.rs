@@ -205,9 +205,12 @@ fn read_fetch_response(
         }
     };
     let mut bytes = Vec::new();
-    reader.take(MAX_FETCH_BYTES).read_to_end(&mut bytes)?;
-    let truncated = bytes.len() as u64 == MAX_FETCH_BYTES;
+    // Read one decoded sentinel byte to distinguish a complete body at the
+    // cap from a genuinely oversized body without losing its final line.
+    reader.take(MAX_FETCH_BYTES + 1).read_to_end(&mut bytes)?;
+    let truncated = bytes.len() as u64 > MAX_FETCH_BYTES;
     if truncated {
+        bytes.truncate(MAX_FETCH_BYTES as usize);
         bytes.truncate(bytes.iter().rposition(|byte| *byte == b'\n').unwrap_or(0));
     }
     let text =
