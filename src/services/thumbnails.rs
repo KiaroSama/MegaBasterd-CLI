@@ -339,7 +339,7 @@ fn media_thumbnail(
             "-sn",
             "-dn",
             "-vf",
-            "scale='min(250,iw)':'min(250,ih)':force_original_aspect_ratio=decrease",
+            "scale='max(1,round(iw*min(250,max(iw,ih))/max(iw,ih)))':'max(1,round(ih*min(250,max(iw,ih))/max(iw,ih)))'",
             "-f",
             "image2pipe",
             "-vcodec",
