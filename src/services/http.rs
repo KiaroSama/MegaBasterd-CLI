@@ -125,13 +125,22 @@ fn equal(left: &str, right: &str) -> bool {
     bool::from(left.as_bytes().ct_eq(right.as_bytes()))
 }
 
+// RFC 9110 section 11.1: scheme names are case-insensitive tokens.
+// Keep the credential itself untouched for each scheme's existing validation.
+fn auth_credential<'a>(value: &'a str, expected_scheme: &str) -> Option<&'a str> {
+    let (scheme, credential) = value.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case(expected_scheme)
+        .then_some(credential)
+}
+
 pub fn bearer_matches(request: &Request, expected: Option<&str>, query_allowed: bool) -> bool {
     let Some(expected) = expected.filter(|token| !token.is_empty()) else {
         return true;
     };
     if let Some(supplied) = request
         .header("authorization")
-        .and_then(|value| value.strip_prefix("Bearer "))
+        .and_then(|value| auth_credential(value, "Bearer"))
     {
         return equal(supplied.trim(), expected);
     }
@@ -148,7 +157,7 @@ pub fn bearer_matches(request: &Request, expected: Option<&str>, query_allowed: 
 pub fn proxy_password_matches(request: &Request, expected: &str) -> bool {
     let Some(encoded) = request
         .header("proxy-authorization")
-        .and_then(|value| value.strip_prefix("Basic "))
+        .and_then(|value| auth_credential(value, "Basic"))
     else {
         return false;
     };
