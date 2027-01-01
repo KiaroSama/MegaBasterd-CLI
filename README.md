@@ -103,6 +103,9 @@ mb account add me@example.com --label main --default
 mb upload archive.zip --account main --share
 ```
 
+When an account label matches another stored account's email, the exact email
+takes precedence regardless of account order; labels otherwise work as aliases.
+
 `ID` and `KEY` above are format placeholders, not working test links. Public
 `info` does not need an account or MFA and never downloads file content.
 Running `mb` without arguments opens the native menu in an interactive terminal;

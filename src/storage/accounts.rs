@@ -26,15 +26,21 @@ pub struct AccountData {
     pub default_email: Option<String>,
 }
 
-impl Account {
-    fn matches(&self, choice: &str) -> bool {
-        let choice = choice.to_lowercase();
-        self.email.to_lowercase() == choice
-            || self
-                .label
-                .as_deref()
-                .is_some_and(|label| !label.is_empty() && label.to_lowercase() == choice)
-    }
+/// An account's email is its actual credential identity; labels are aliases.
+/// Resolve exact emails across the entire list before falling back to labels.
+fn account_index(accounts: &[Account], choice: &str) -> Option<usize> {
+    let choice = choice.to_lowercase();
+    accounts
+        .iter()
+        .position(|account| account.email.to_lowercase() == choice)
+        .or_else(|| {
+            accounts.iter().position(|account| {
+                account
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| !label.is_empty() && label.to_lowercase() == choice)
+            })
+        })
 }
 
 pub struct Accounts(Store);
@@ -135,10 +141,8 @@ impl Accounts {
                 .filter(|value| !value.is_empty()))
             .or(fallback.filter(|value| !value.is_empty()));
         match selected {
-            Some(value) => data
-                .accounts
-                .into_iter()
-                .find(|account| account.matches(value)),
+            Some(value) => account_index(&data.accounts, value)
+                .and_then(|index| data.accounts.into_iter().nth(index)),
             None if data.accounts.len() == 1 => data.accounts.into_iter().next(),
             None => None,
         }
@@ -205,10 +209,7 @@ impl Accounts {
     pub fn remove(&self, choice: &str) -> Result<String> {
         let locked = self.0.lock()?;
         let mut data = Self::load(&locked)?;
-        let index = data
-            .accounts
-            .iter()
-            .position(|account| account.matches(choice))
+        let index = account_index(&data.accounts, choice)
             .ok_or_else(|| Error::invalid("Stored account was not found"))?;
         let email = data.accounts.remove(index).email;
         if data
@@ -226,13 +227,9 @@ impl Accounts {
     pub fn set_default(&self, choice: &str) -> Result<()> {
         let locked = self.0.lock()?;
         let mut data = Self::load(&locked)?;
-        let email = data
-            .accounts
-            .iter()
-            .find(|account| account.matches(choice))
-            .ok_or_else(|| Error::invalid("Stored account was not found"))?
-            .email
-            .clone();
+        let index = account_index(&data.accounts, choice)
+            .ok_or_else(|| Error::invalid("Stored account was not found"))?;
+        let email = data.accounts[index].email.clone();
         data.default_email = Some(email);
         locked.save(&data)
     }
