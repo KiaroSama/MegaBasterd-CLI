@@ -423,10 +423,27 @@ impl Queue {
                     now.duration_since(beat).as_millis() <= i128::from(LEASE_SECONDS) * 1000
                 }))
     }
+    fn recovery_live(item: &QueueItem, now: Timestamp) -> Result<bool> {
+        // An implausibly future clock stamp can strand an abandoned claim after
+        // rollback. Recovery alone applies a symmetric plausibility window;
+        // the current executor's lease ownership and renewal remain unchanged.
+        Ok(item.status == JobStatus::Active
+            && item.run_id.is_some()
+            && item
+                .heartbeat_iso
+                .as_deref()
+                .map(timestamp)
+                .transpose()?
+                .is_some_and(|beat| {
+                    let age = now.duration_since(beat).as_millis();
+                    let lease = i128::from(LEASE_SECONDS) * 1000;
+                    (-lease..=lease).contains(&age)
+                }))
+    }
     fn recover_locked(&self, data: &mut QueueData, now: Timestamp) -> Result<Vec<String>> {
         let mut recovered = Vec::new();
         for item in &mut data.items {
-            if item.status != JobStatus::Active || Self::live(item, now)? {
+            if item.status != JobStatus::Active || Self::recovery_live(item, now)? {
                 continue;
             }
             // Timestamp expiry cannot steal from a suspended callback that still holds its OS lock.
@@ -684,3 +701,7 @@ mod timestamp_tests {
         assert!(timestamp("not a time").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "queue_future_recovery_tests.rs"]
+mod future_recovery_tests;
