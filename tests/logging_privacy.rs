@@ -405,3 +405,31 @@ fn finish_flushes_syncs_and_closes_the_same_handle_and_refuses_later_writes() {
 
 #[path = "common/private_tempfile.rs"]
 mod private_tempfile;
+
+#[test]
+fn escaped_quoted_secret_is_masked_in_console_machine_record_and_private_log() {
+    let scratch = scratch();
+    let logs = scratch.path().join("private");
+    let logger = Arc::new(Logger::configured(&logs, 0, 0).unwrap());
+    let path = logs.join(logger.name());
+    let stdout = Capture::default();
+    let stderr = Capture::default();
+    let output = Output::with_writers(true, false, stdout.clone(), stderr.clone());
+    output.attach_logger(logger.clone()).unwrap();
+
+    let error = megabasterd_cli::error::Error::invalid(
+        r#"Invalid option --share-password "PREFIX\"SENTINEL_ESCAPED tail" -o out"#,
+    );
+    output.error(&error).unwrap();
+    logger.finish(error.exit_code()).unwrap();
+
+    let machine: serde_json::Value = serde_json::from_str(&stdout.text()).unwrap();
+    let console = stderr.text();
+    let written = std::fs::read_to_string(path).unwrap();
+    let expected = "Invalid option --share-password <redacted> -o out";
+    for surface in [machine["error"].as_str().unwrap(), &console, &written] {
+        assert!(surface.contains(expected));
+        assert!(!surface.contains("SENTINEL_ESCAPED"));
+        assert!(!surface.contains("PREFIX"));
+    }
+}
