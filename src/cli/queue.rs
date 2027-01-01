@@ -9,6 +9,7 @@ mod runner_tests;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -348,6 +349,45 @@ fn run_command_with(
     }
 }
 
+/// Bind an explicit destination before saving it for execution in a later process.
+/// An empty destination still selects the configuration at execution time.
+pub(super) fn bind_download_destination(output: &Path) -> Result<String> {
+    bind_download_destination_with(output, std::env::current_dir)
+}
+
+fn bind_download_destination_with(
+    output: &Path,
+    current_dir: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> Result<String> {
+    if output.as_os_str().is_empty() {
+        return Ok(String::new());
+    }
+    let path = if output.is_absolute() {
+        output.to_owned()
+    } else {
+        // On Windows, joining a drive-relative or rooted path to the current
+        // directory need not preserve the caller's intended destination.
+        if output.has_root()
+            || matches!(
+                output.components().next(),
+                Some(std::path::Component::Prefix(_))
+            )
+        {
+            return Err(Error::invalid(
+                "Queued download destination must be absolute or relative to the current directory",
+            ));
+        }
+        current_dir()?.join(output)
+    };
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::invalid("Queued download destination is not UTF-8"))
+}
+
+#[cfg(test)]
+#[path = "queue_destination_tests.rs"]
+mod destination_tests;
+
 /// `execute` must perform a real download/upload; dispatcher owns account/transport integration.
 pub fn handle(
     context: &mut Context,
@@ -403,7 +443,7 @@ fn handle_with(
         } => {
             let payload = QueuePayload {
                 source: url,
-                destination: output,
+                destination: bind_download_destination(Path::new(&output))?,
                 account: None,
                 password,
                 error: None,
