@@ -28,6 +28,7 @@ use crate::{
 pub const LEASE_SECONDS: i64 = 300;
 pub const MAX_ITEMS: usize = 10_000;
 const MAX_PAYLOAD: usize = 1024 * 1024;
+const OVERSIZED_DIAGNOSTIC: &str = "[queue diagnostic omitted: size limit]";
 const MAGIC: &[u8; 4] = b"MBQ2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +536,20 @@ impl Queue {
         }
         payload.error = error.map(|_| redaction::text(&message));
         message.zeroize();
+        // Bound only the already-redacted diagnostic. JSON escaping can push even a
+        // field-sized diagnostic beyond the entire payload's serialization limit.
+        if let Some(diagnostic) = &payload.error {
+            if diagnostic.len() > MAX_PAYLOAD / 4
+                || Zeroizing::new(serde_json::to_vec(&payload)?).len() > MAX_PAYLOAD
+            {
+                payload.error.zeroize();
+                payload.error = Some(OVERSIZED_DIAGNOSTIC.to_owned());
+                if Zeroizing::new(serde_json::to_vec(&payload)?).len() > MAX_PAYLOAD {
+                    payload.error.zeroize();
+                    payload.error = None;
+                }
+            }
+        }
         item.enc_payload = Self::seal(item, &payload, &key)?;
         item.status = status;
         let finished = Timestamp::now().max(timestamp(&item.created_iso)?);
