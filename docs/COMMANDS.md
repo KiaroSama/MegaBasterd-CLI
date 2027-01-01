@@ -192,8 +192,13 @@ Logout and remove are different operations, not aliases.
 
 Queue payloads are encrypted. Atomic claim/generation checks prevent stale
 owners from finishing another owner's job. Unknown remote mutation remains
-active for reconciliation rather than automatically retrying it. Corrupt/future
-stores are not silently replaced. Native process tests cover this behavior.
+active for reconciliation rather than automatically retrying it. An explicit
+ambiguous result stores a reconciliation marker before releasing the job's claim;
+expiry and retry do not clear it. The queue list shows `active (reconciliation
+required)` for these jobs. Recheck the remote outcome before explicitly
+removing a marked job. If the marker cannot be saved, do not rerun the queue until
+the outcome is reconciled. Unmarked expired crash leases retain normal recovery.
+Corrupt/future stores are not silently replaced.
 
 ## Proxies
 
