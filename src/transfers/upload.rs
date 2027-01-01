@@ -148,6 +148,46 @@ pub fn source_hash(file: &mut File, control: &Control) -> Result<String> {
     ))
 }
 
+// A final identity hash alone cannot prove the accepted chunks correspond to
+// that identity: source bytes can change during a worker read and later return.
+fn verify_accepted_macs(
+    file: &mut File,
+    size: u64,
+    material: &[u8; 24],
+    state: &TransferState,
+    control: &Control,
+) -> Result<()> {
+    control.checkpoint()?;
+    for chunk in chunks::iter_chunks(size)? {
+        control.checkpoint()?;
+        let accepted = state
+            .completed
+            .get(&chunk.index)
+            .ok_or_else(|| Error::integrity("Upload is missing a completed chunk MAC"))?;
+        let mut plain = Zeroizing::new(vec![0u8; chunk.size as usize]);
+        file.seek(SeekFrom::Start(chunk.offset))?;
+        if let Err(error) = file.read_exact(&mut plain) {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                return Err(Error::integrity(
+                    "Upload source was truncated before registration",
+                ));
+            }
+            return Err(error.into());
+        }
+        let actual = chunks::chunk_mac(&plain, &material[..16], &material[16..])?;
+        if actual != *accepted {
+            return Err(Error::integrity(
+                "Accepted upload chunk does not match the local source; no remote node was registered",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "upload_accepted_mac_tests.rs"]
+mod accepted_mac_tests;
+
 fn upload_url(cloud: &mut Cloud, size: u64) -> Result<String> {
     let result = cloud.api.request(json!({"a":"u","s":size}), &[])?;
     let raw = string(&result, "p")?;
@@ -439,6 +479,7 @@ pub fn upload(
         break;
     }
     let unchanged = (|| {
+        verify_accepted_macs(&mut file, size, &material, &state, control)?;
         if source_hash(&mut file, control)? != identity {
             return Err(Error::integrity(
                 "Local file changed while it was being uploaded; no remote node was registered",
