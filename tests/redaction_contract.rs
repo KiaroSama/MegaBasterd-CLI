@@ -355,3 +355,38 @@ fn bounded_pathological_header_finishes_without_catastrophic_backtracking() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(clean, "Authorization: <redacted>");
 }
+
+#[test]
+fn escaped_quotes_do_not_expose_tails_of_synthetic_secrets() {
+    use megabasterd_cli::terminal::redaction::log_text;
+
+    for (input, expected) in [
+        (
+            r#"password: "PREFIX\"SENTINEL tail" retrying"#,
+            "password: <redacted> retrying",
+        ),
+        (
+            r#"download L --share-password="PREFIX\"SENTINEL tail" -o out"#,
+            "download L --share-password=<redacted> -o out",
+        ),
+        (
+            r"download L --elc-api-key 'PREFIX\'SENTINEL tail' -o out",
+            "download L --elc-api-key <redacted> -o out",
+        ),
+        (
+            r#"password: "C:\\SENTINEL" retrying"#,
+            "password: <redacted> retrying",
+        ),
+    ] {
+        assert_eq!(text(input), expected);
+        assert_eq!(log_text(input), expected);
+        for public_links in [false, true] {
+            assert_eq!(
+                sanitize(&json!({"message": input}), public_links)["message"],
+                expected
+            );
+        }
+        assert_eq!(text(expected), expected);
+        assert_eq!(log_text(expected), expected);
+    }
+}
