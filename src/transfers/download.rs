@@ -78,12 +78,31 @@ mod commit_tests;
 #[cfg(test)]
 #[path = "download_open_tests.rs"]
 mod open_tests;
+#[cfg(all(test, unix))]
+#[path = "download_destination_tests.rs"]
+mod destination_tests;
 #[cfg(test)]
 #[path = "download_retry_tests.rs"]
 mod retry_tests;
 #[cfg(test)]
 #[path = "download_space_tests.rs"]
 mod space_tests;
+
+// The v2 transfer journal identifies destinations as UTF-8 strings. Resolve
+// relative paths exactly as Claim does before checking their native encoding.
+fn download_destination(destination: &Path) -> Result<PathBuf> {
+    let absolute = if destination.is_absolute() {
+        destination.to_owned()
+    } else {
+        std::env::current_dir()?.join(destination)
+    };
+    if absolute.to_str().is_none() {
+        return Err(Error::invalid(
+            "Download destination must be valid UTF-8 for transfer state",
+        ));
+    }
+    Ok(absolute)
+}
 
 fn state_path(directory: &Path, path: &Path) -> PathBuf {
     directory.join(format!(
@@ -159,7 +178,8 @@ fn download_with_space(
     control.checkpoint()?;
     chunks::chunk_count(info.size)?;
     let source_identity = info.source_identity()?;
-    let claim = Claim::acquire(destination, options.overwrite, |path| {
+    let destination = download_destination(destination)?;
+    let claim = Claim::acquire(&destination, options.overwrite, |path| {
         if !options.resume {
             return Ok(false);
         }
