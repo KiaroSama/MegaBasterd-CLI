@@ -188,7 +188,9 @@ pub fn split_file(
     let mut buffer = vec![0; BUFFER];
     for path in &parts {
         let mut output = StagedOutput::new(path, overwrite, &[&input])?;
-        let mut remaining = part_size.min(total - done);
+        let part_bytes = part_size.min(total - done);
+        let mut remaining = part_bytes;
+        let mut part_hash = Sha1::new();
         while remaining != 0 {
             let length = remaining.min(BUFFER as u64) as usize;
             input.read_exact(&mut buffer[..length]).map_err(|error| {
@@ -200,9 +202,17 @@ pub fn split_file(
             })?;
             output.writer()?.write_all(&buffer[..length])?;
             hash.update(&buffer[..length]);
+            part_hash.update(&buffer[..length]);
             remaining -= length as u64;
             done += length as u64;
             progress(&mut on_progress, done, total)?;
+        }
+        // Verify the persisted staging bytes, not just the source buffers.
+        // A failed part never replaces its previous destination or publishes a checksum.
+        if reread_hash(output.writer()?, part_bytes, &mut buffer)?
+            != hex::encode(part_hash.finalize())
+        {
+            return Err(Error::integrity("Split staging output SHA-1 mismatch"));
         }
         require_unchanged(&input, &metadata)?;
         output.commit(&[&input])?;
@@ -287,22 +297,19 @@ fn expected_sha1(file: &mut File) -> Result<String> {
     Ok(first.to_ascii_lowercase())
 }
 
-fn reread_hash(file: &mut File, total: u64) -> Result<String> {
+fn reread_hash(file: &mut File, total: u64, buffer: &mut [u8]) -> Result<String> {
     file.flush()?;
     file.seek(SeekFrom::Start(0))?;
     let mut hash = Sha1::new();
-    let mut buffer = vec![0; BUFFER];
     let mut remaining = total;
     while remaining != 0 {
-        let length = remaining.min(BUFFER as u64) as usize;
+        let length = remaining.min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..length])?;
         hash.update(&buffer[..length]);
         remaining -= length as u64;
     }
     if file.read(&mut [0])? != 0 {
-        return Err(Error::integrity(
-            "Merged staging output has unexpected trailing bytes",
-        ));
+        return Err(Error::integrity("Staging output has unexpected trailing bytes"));
     }
     Ok(hex::encode(hash.finalize()))
 }
@@ -381,7 +388,7 @@ pub fn merge_parts(
     }
     let written_hash = hex::encode(hash.finalize());
     // Pass2 proves the output bytes on disk, not just the buffers we asked the OS to write.
-    let disk_hash = reread_hash(stage.writer()?, total)?;
+    let disk_hash = reread_hash(stage.writer()?, total, &mut buffer)?;
     if disk_hash != written_hash
         || expected
             .as_ref()
