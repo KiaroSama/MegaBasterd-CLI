@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 #[path = "account_info_peer_tests.rs"]
 mod info_tests;
 
+#[cfg(test)]
+#[path = "account_text_roundtrip_tests.rs"]
+mod text_roundtrip_tests;
+
 use super::{
     args::{Account, AccountOptions, VaultOptions},
     context::Context,
@@ -317,12 +321,13 @@ fn import(context: &mut Context, path: &std::path::Path, passphrase: Option<&str
     let vault = context.vault(passphrase)?;
     let store = context.accounts();
     let (mut added, mut skipped) = (0u32, 0u32);
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let Some((email, password)) = line.split_once('#') else {
             skipped += 1;
             continue;
         };
-        let (email, password) = (email.trim(), password.trim());
+        // The first delimiter ends the email; the password is literal, including spaces.
+        let email = email.trim();
         if email.is_empty() || password.is_empty() {
             skipped += 1;
             continue;
@@ -368,6 +373,16 @@ fn export(
     let mut text = String::new();
     for account in &data.accounts {
         let password = Accounts::password(account, &vault)?;
+        if account.email.contains('#') {
+            return Err(Error::invalid(
+                "A stored email contains a literal # and cannot round-trip through this format",
+            ));
+        }
+        if password.is_empty() || password.contains('\r') {
+            return Err(Error::invalid(
+                "An empty password or a password containing a carriage return cannot round-trip through this format",
+            ));
+        }
         if password.contains('#') || password.contains('\n') {
             return Err(Error::invalid(
                 "A stored password contains a literal # or newline and cannot round-trip through this format",

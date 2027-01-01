@@ -173,6 +173,12 @@ explicit selected destination, preserving the source application's fallback.
 | `mb account import PATH` | `VAULT`, `--json`; add accounts from `EMAIL#PASSWORD` lines. |
 | `mb account export PATH` | `VAULT`, `--force`, `--json`; write `EMAIL#PASSWORD` lines, owner-only. Plaintext credentials: keep the file private. |
 
+In account text imports, the first `#` separates the email from the literal
+password. Only the email is trimmed; spaces and tabs in the password are part
+of the credential, not padding. LF and CRLF line endings are supported. Export
+refuses empty passwords, passwords containing `#`, CR or LF, and email
+addresses containing `#` before writing the destination, even with `--force`.
+
 Passwords and sessions are encrypted. A definitive expired session may be
 removed; transport/suspicious-validation failures preserve stored bytes.
 Logout and remove are different operations, not aliases.
