@@ -319,6 +319,12 @@ fn download_with_space(
         None => (|| {
             control.checkpoint()?;
             shared.state.require_complete()?;
+            // The final MAC is optional; the advertised byte length is not.
+            if shared.file.metadata()?.len() != shared.info.size {
+                return Err(Error::integrity(
+                    "Downloaded file size differs from metadata",
+                ));
+            }
             if options.verify {
                 progress.status(item, Status::Verifying)?;
                 verification::verify_with_limit(
@@ -545,3 +551,7 @@ fn fetch_chunk_with_send(
     }
     Err(Error::Timeout)
 }
+
+#[cfg(test)]
+#[path = "download_final_size_tests.rs"]
+mod final_size_tests;
