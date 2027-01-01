@@ -190,6 +190,12 @@ Logout and remove are different operations, not aliases.
 | `mb queue reset` | Explicitly confirm discarding current queue; corrupt data is preserved first. |
 | `mb queue run` | `VAULT`; execute jobs under leases/heartbeats. |
 
+A newly queued, nonempty download output is saved as an absolute path relative
+to the enqueue process's working directory, including output selected by clipboard
+watch. The directory need not exist yet. An omitted output still uses the
+configured/default download directory at execution time. Older saved destinations
+are not rewritten.
+
 Queue payloads are encrypted. Atomic claim/generation checks prevent stale
 owners from finishing another owner's job. Unknown remote mutation remains
 active for reconciliation rather than automatically retrying it. Corrupt/future

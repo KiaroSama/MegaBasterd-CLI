@@ -364,6 +364,18 @@ pub fn handle(
     )
 }
 
+/// Bind a concrete output to the producer's working directory, without touching it.
+pub(super) fn queued_download_destination(path: &std::path::Path) -> Result<String> {
+    if path.as_os_str().is_empty() {
+        // Empty retains the configured/default output selected when the queue runs.
+        return Ok(String::new());
+    }
+    std::path::absolute(path)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::invalid("Queued download destination is not UTF-8"))
+}
+
 fn handle_with(
     context: &mut Context,
     command: args::Queue,
@@ -403,7 +415,7 @@ fn handle_with(
         } => {
             let payload = QueuePayload {
                 source: url,
-                destination: output,
+                destination: queued_download_destination(std::path::Path::new(&output))?,
                 account: None,
                 password,
                 error: None,
