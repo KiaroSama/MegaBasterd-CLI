@@ -295,6 +295,11 @@ Ambiguous remote changes remain for reconciliation rather than blind replay.
 mb watch -o inbox
 ```
 
+An explicit nonempty `-o` destination on either queue-add or watch is resolved
+relative to the working directory at admission, not when a later queue run
+starts. Absolute paths are preserved, and no download directory is created
+by this resolution. Existing jobs and configuration-based defaults are unchanged.
+
 The watcher requires a real graphical clipboard backend: native Win32 clipboard access on Windows
 or `wl-paste`/`xclip` on Linux. It queues newly copied links;
 `--run` additionally executes the queue. No background service is installed.

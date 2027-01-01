@@ -3,7 +3,7 @@ use std::time::Duration;
 #[cfg(any(not(windows), test))]
 use std::{ffi::OsString, path::Path};
 
-use super::{args, context::Context};
+use super::{args, context::Context, queue::bind_download_destination};
 use crate::error::{Error, Result};
 #[cfg(any(not(windows), test))]
 use crate::platform::process;
@@ -82,7 +82,8 @@ pub fn dispatch(
         .map_err(|_| Error::invalid("Clipboard interval exceeds its supported duration"))?;
     let queue = Queue::new(context.paths.queue());
     let destination = output
-        .map(|value| value.to_string_lossy().into_owned())
+        .map(|value| bind_download_destination(&value))
+        .transpose()?
         .unwrap_or_else(|| context.config.download_path.clone());
     drive(
         context,
