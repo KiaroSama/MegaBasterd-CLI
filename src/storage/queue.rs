@@ -102,6 +102,8 @@ pub struct QueueItem {
     pub run_id: Option<String>,
     pub heartbeat_iso: Option<String>,
     pub lease_epoch: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reconciliation_required: bool,
     pub enc_payload: String,
 }
 
@@ -124,6 +126,10 @@ pub struct Queue {
 pub struct Claim {
     pub item: QueueItem,
     _ownership: LockedStore,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn corrupt(message: &str) -> Error {
@@ -328,6 +334,8 @@ impl Queue {
                 || item.run_id.is_some() != item.heartbeat_iso.is_some()
                 || (item.status != JobStatus::Active && item.run_id.is_some())
                 || (item.status == JobStatus::Active && item.lease_epoch == 0)
+                || (item.reconciliation_required
+                    && (item.status != JobStatus::Active || item.run_id.is_none()))
                 || item.status.terminal() != item.finished_iso.is_some()
             {
                 return Err(corrupt(
@@ -398,6 +406,7 @@ impl Queue {
             run_id: None,
             heartbeat_iso: None,
             lease_epoch: 0,
+            reconciliation_required: false,
             enc_payload: String::new(),
         };
         if data.items.iter().any(|existing| existing.id == item.id) {
@@ -426,7 +435,10 @@ impl Queue {
     fn recover_locked(&self, data: &mut QueueData, now: Timestamp) -> Result<Vec<String>> {
         let mut recovered = Vec::new();
         for item in &mut data.items {
-            if item.status != JobStatus::Active || Self::live(item, now)? {
+            if item.status != JobStatus::Active
+                || item.reconciliation_required
+                || Self::live(item, now)?
+            {
                 continue;
             }
             // Timestamp expiry cannot steal from a suspended callback that still holds its OS lock.
@@ -509,6 +521,26 @@ impl Queue {
         locked.save(&data)?;
         Ok(true)
     }
+    /// Once an executor reports an uncertain remote mutation, its current lease
+    /// must remain active for explicit reconciliation rather than crash recovery.
+    pub(crate) fn mark_reconciliation_required(&self, lease: &QueueItem) -> Result<()> {
+        let locked = self.store.lock()?;
+        let mut data = self.load(&locked)?;
+        let item = data
+            .items
+            .iter_mut()
+            .find(|v| v.id == lease.id)
+            .ok_or_else(lease_lost)?;
+        if !Self::owns(item, lease)? {
+            return Err(lease_lost());
+        }
+        if item.reconciliation_required {
+            return Ok(());
+        }
+        item.reconciliation_required = true;
+        locked.save(&data)
+    }
+
     pub fn finish(&self, lease: &QueueItem, status: JobStatus, error: Option<&str>) -> Result<()> {
         if !matches!(
             status,
@@ -525,6 +557,9 @@ impl Queue {
             .ok_or_else(lease_lost)?;
         if !Self::owns(item, lease)? {
             return Err(lease_lost());
+        }
+        if item.reconciliation_required {
+            return Err(Error::invalid("Queue job requires explicit reconciliation"));
         }
         let key = self.key(false)?;
         let mut payload = Self::decode(item, &key)?;

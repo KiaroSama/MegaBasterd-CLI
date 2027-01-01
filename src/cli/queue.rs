@@ -200,10 +200,23 @@ fn run_inner(
                 if matches!(&result, Err(error) if !matches!(error, Error::Canceled)) {
                     summary.failed += 1;
                 }
+                // Fence explicit uncertainty while the claim and heartbeat are still held.
+                if matches!(&result, Err(Error::AmbiguousMutation(_)))
+                    && queue.mark_reconciliation_required(&claim.item).is_err()
+                {
+                    return Err(Error::AmbiguousMutation(
+                        "queue transfer: reconciliation marker could not be saved; do not rerun the queue before reconciling",
+                    ));
+                }
                 result
             })();
             // Do not stop heartbeating until the synchronous executor has returned/reaped its workers.
-            heartbeat.finish()?;
+            let heartbeat_result = heartbeat.finish();
+            // A renewal failure cannot turn known remote uncertainty into an ordinary retry.
+            if matches!(&result, Err(Error::AmbiguousMutation(_))) {
+                return result;
+            }
+            heartbeat_result?;
             result
         })();
         match execution {
@@ -232,14 +245,17 @@ fn run_inner(
             }
             Err(error) => {
                 if let (Some(progress), Some(row)) = (progress, row) {
-                    progress.status(
+                    let reported = progress.status(
                         row,
                         if control.is_canceled() {
                             Status::Canceled
                         } else {
                             Status::Failed
                         },
-                    )?;
+                    );
+                    if !matches!(&error, Error::AmbiguousMutation(_)) {
+                        reported?;
+                    }
                 }
                 // Heartbeat/corruption/ownership failures abort the run, never claim more work.
                 if !executed
@@ -387,7 +403,11 @@ fn handle_with(
                         payload.source.clone(),
                         payload.destination.clone(),
                         item.size.to_string(),
-                        item.status.label().into(),
+                        if item.reconciliation_required {
+                            format!("{} (reconciliation required)", item.status.label())
+                        } else {
+                            item.status.label().into()
+                        },
                     ])
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -507,3 +527,7 @@ fn handle_with(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "queue_reconciliation_list_tests.rs"]
+mod reconciliation_list_tests;
