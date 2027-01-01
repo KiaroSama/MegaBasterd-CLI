@@ -196,6 +196,10 @@ impl Shared {
 #[path = "upload_acceptance_tests.rs"]
 mod acceptance_tests;
 
+#[cfg(all(test, unix))]
+#[path = "upload_path_tests.rs"]
+mod path_tests;
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Explicit transfer state and cancellation dependencies at this boundary."
@@ -231,9 +235,19 @@ pub fn upload(
     let size = file.metadata()?.len();
     chunks::chunk_count(size)?;
     let source_address = std::fs::canonicalize(source)?;
-    let name = filename(rename.unwrap_or(&source_name.to_string_lossy()));
+    // The existing journal binding stores a UTF-8 path. A lossy conversion
+    // could alias a different native file and reuse or discard its state.
+    let source_address_text = source_address
+        .to_str()
+        .ok_or_else(|| Error::invalid("Upload source path is not valid UTF-8"))?;
+    let name = filename(match rename {
+        Some(value) => value,
+        None => source_name
+            .to_str()
+            .ok_or_else(|| Error::invalid("Upload source filename is not valid UTF-8"))?,
+    });
     let binding = serde_json::to_string(&json!([
-        source_address.to_string_lossy(),
+        source_address_text,
         cloud.session.email.to_lowercase(),
         cloud.session.user_handle,
         target,
