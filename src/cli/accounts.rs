@@ -375,15 +375,15 @@ fn export(
         }
         text.push_str(&format!("{}#{}\n", account.email, password.as_str()));
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    let mut file = open_private_export(path, force)?;
+    #[cfg(not(unix))]
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
     use std::io::Write;
-    let mut file = options.open(path)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     // Windows inherits the parent directory's ACL, so without this the exported
@@ -407,6 +407,43 @@ fn export(
     }
     Ok(())
 }
+
+/// Validate the opened Unix destination before truncating it. A creation mode
+/// on OpenOptions alone does not change an existing file's permissions.
+#[cfg(unix)]
+fn open_private_export(path: &std::path::Path, force: bool) -> Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let mut options = std::fs::OpenOptions::new();
+    options
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    if force {
+        options.create(true);
+    } else {
+        options.create_new(true);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    // SAFETY: geteuid has no pointer arguments or mutable state.
+    let owner = unsafe { libc::geteuid() };
+    if !metadata.is_file()
+        || metadata.uid() != owner
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(Error::invalid(
+            "Export target must be an owner-private, single-link regular file; choose a new path",
+        ));
+    }
+    file.set_len(0)?;
+    Ok(file)
+}
+
+#[cfg(all(test, unix))]
+#[path = "account_export_permissions_tests.rs"]
+mod export_permissions_tests;
 
 /// Replace the inherited ACL with one granting only the current user full
 /// control. `icacls` and `whoami` ship with every supported Windows version, so
