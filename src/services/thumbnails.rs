@@ -397,28 +397,31 @@ fn generate(
     control.checkpoint()?;
     let extension = extension(source)?;
     let before = input.metadata()?;
-    let thumbnail = match extension.as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "tiff" => {
-            image_thumbnail(input, control)?
-        }
-        _ => {
-            media_format(&extension)?;
-            let executable = ffmpeg.ok_or_else(|| Error::MissingTool("ffmpeg/ffprobe are required for local video/audio thumbnails; no installation was attempted".into()))?;
-            media_thumbnail(input, &extension, executable, control)?
-        }
+    let thumbnail = if image_format(&extension) {
+        image_thumbnail(input, control)?
+    } else {
+        media_format(&extension)?;
+        let executable = ffmpeg.ok_or_else(|| Error::MissingTool("ffmpeg/ffprobe are required for local video/audio thumbnails; no installation was attempted".into()))?;
+        media_thumbnail(input, &extension, executable, control)?
     };
     require_unchanged(input, &before)?;
     control.checkpoint()?;
     Ok(thumbnail)
 }
 
-/// Single format classification shared with automatic attachment; the previous
-/// duplicated extension allowlist silently dropped m4v and 3gp.
-pub fn supports(extension: &str) -> bool {
+// Keep the enabled image codec allowlist explicit, including the JPEG and
+// TIFF extension aliases recognized by the pinned image crate.
+fn image_format(extension: &str) -> bool {
     matches!(
         extension,
-        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "tiff"
-    ) || media_format(extension).is_ok()
+        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "bmp" | "webp" | "tiff" | "tif"
+    )
+}
+
+/// Single format classification shared with automatic attachment.
+/// Both file-based callers normalize extensions to lowercase first.
+pub fn supports(extension: &str) -> bool {
+    image_format(extension) || media_format(extension).is_ok()
 }
 
 /// Local bytes only; the caller owns optional encrypted media attribute upload.
