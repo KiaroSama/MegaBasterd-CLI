@@ -219,6 +219,9 @@ impl Config {
             })
         } else if current.is_string() {
             Value::String(text.to_owned())
+        } else if current.is_object() {
+            super::document_json::parse(text.as_bytes())
+                .map_err(|_| Error::invalid("Expected a valid number or JSON object"))?
         } else {
             serde_json::from_str(text)
                 .map_err(|_| Error::invalid("Expected a valid number or JSON object"))?
