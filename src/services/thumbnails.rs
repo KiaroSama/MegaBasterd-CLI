@@ -188,8 +188,43 @@ fn media_format(extension: &str) -> Result<(&'static str, bool)> {
     }
 }
 
+// MPEG program and elementary streams share these extensions. Autodetect only the
+// two corresponding demuxers, rather than opening arbitrary formats by extension.
+fn media_input_options(extension: &str, format: &'static str) -> [&'static str; 2] {
+    if matches!(extension, "mpeg" | "mpg") {
+        ["-format_whitelist", "mpeg,mpegvideo"]
+    } else {
+        ["-f", format]
+    }
+}
+
 fn args(values: &[&str]) -> Vec<OsString> {
     values.iter().map(|value| OsString::from(*value)).collect()
+}
+
+#[cfg(test)]
+mod media_input_tests {
+    use super::{media_format, media_input_options};
+
+    #[test]
+    fn mpeg_extensions_allow_only_program_and_elementary_demuxers() {
+        for extension in ["mpg", "mpeg"] {
+            let (format, video) = media_format(extension).unwrap();
+            assert!(video);
+            assert_eq!(
+                media_input_options(extension, format),
+                ["-format_whitelist", "mpeg,mpegvideo"]
+            );
+        }
+    }
+
+    #[test]
+    fn other_formats_keep_their_forced_demuxer() {
+        for extension in ["vob", "ts", "mp4", "mkv", "mp3", "wav"] {
+            let (format, _) = media_format(extension).unwrap();
+            assert_eq!(media_input_options(extension, format), ["-f", format]);
+        }
+    }
 }
 
 fn input_protocol() -> &'static str {
@@ -222,6 +257,7 @@ fn media_thumbnail(
     control: &Control,
 ) -> Result<Thumbnail> {
     let (format, video) = media_format(extension)?;
+    let [format_option, format_argument] = media_input_options(extension, format);
     let deadline = Instant::now() + MEDIA_TIMEOUT;
     let probe = ffmpeg.with_file_name(if cfg!(windows) {
         "ffprobe.exe"
@@ -235,8 +271,8 @@ fn media_thumbnail(
         "67108864",
         "-protocol_whitelist",
         input_protocol(),
-        "-f",
-        format,
+        format_option,
+        format_argument,
         "-show_entries",
         "format=duration:stream=index,codec_type,width,height:stream_disposition=attached_pic",
         "-of",
@@ -318,8 +354,8 @@ fn media_thumbnail(
             "1",
             "-protocol_whitelist",
             input_protocol(),
-            "-f",
-            format,
+            format_option,
+            format_argument,
             "-hwaccel",
             hardware,
         ]);
