@@ -75,9 +75,12 @@ pub fn request_range(
             end: size - 1,
         }));
     };
-    let value = header
-        .strip_prefix("bytes=")
+    let (unit, value) = header
+        .split_once('=')
         .ok_or(RequestRangeError::Malformed)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return Err(RequestRangeError::Malformed);
+    }
     if value.contains(',') {
         return Err(RequestRangeError::Malformed);
     }
