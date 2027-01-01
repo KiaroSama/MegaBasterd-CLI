@@ -210,7 +210,7 @@ impl Row {
         };
         let filled = (percent / 10.0) as usize;
         let bar = format!("{}{}", "#".repeat(filled), "-".repeat(10 - filled));
-        let eta = if !paused && !stopped {
+        let eta = if !paused && !stopped && self.status != Status::Verifying {
             let remaining = if speed > 0.0 {
                 duration((self.total.saturating_sub(self.completed) as f64 / speed) as u64)
             } else {
@@ -294,6 +294,8 @@ impl State {
         };
         let mut speed = 0.0;
         let mut failed = false;
+        let mut verifying = false;
+        let mut pending_transfer = false;
         for row in self.rows.values() {
             failed |= matches!(row.status, Status::Failed | Status::Canceled);
             if row.summary {
@@ -308,22 +310,28 @@ impl State {
                 .checked_add(row.completed)
                 .ok_or_else(|| Error::invalid("Completed transfer byte total overflows"))?;
             totals.items += 1;
-            totals.finished += usize::from(
-                row.status == Status::Complete
-                    || (!row.deferred
-                        && !row.status.terminal()
-                        && row.total > 0
-                        && row.completed >= row.total),
-            );
+            let finished = row.status == Status::Complete
+                || (!row.deferred
+                    && !row.status.terminal()
+                    && row.total > 0
+                    && row.completed >= row.total);
+            totals.finished += usize::from(finished);
             totals.failed += usize::from(row.status == Status::Failed);
             if !row.status.terminal() {
-                speed += row.rate.current(now);
+                if row.status == Status::Verifying {
+                    verifying = true;
+                } else {
+                    pending_transfer |= !finished;
+                    speed += row.rate.current(now);
+                }
             }
         }
         totals.status = if failed || self.closed == Some(false) {
             Status::Failed
         } else if self.closed == Some(true) {
             Status::Complete
+        } else if verifying && !pending_transfer {
+            Status::Verifying
         } else {
             Status::Active
         };
@@ -604,6 +612,11 @@ impl Progress {
         if row.status.terminal() {
             return Ok(());
         }
+        // Explicit verification means the byte count alone is not a completion
+        // receipt. Only a subsequent terminal outcome may finalize this row.
+        if status == Status::Verifying {
+            row.deferred = true;
+        }
         row.status = status;
         if status.terminal() {
             row.finished = Some(Instant::now());
@@ -624,6 +637,9 @@ mod overall_tests;
 #[cfg(test)]
 #[path = "progress_speed_tests.rs"]
 mod speed_tests;
+#[cfg(test)]
+#[path = "progress_verifying_tests.rs"]
+mod verifying_tests;
 
 impl Drop for Progress {
     fn drop(&mut self) {
