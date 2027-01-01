@@ -125,9 +125,22 @@ pub fn confirmed_receipt(
 }
 
 pub fn source_hash(file: &mut File, control: &Control) -> Result<String> {
+    source_hash_for_size(file, control, None)
+}
+
+fn source_hash_for_size(
+    file: &mut File,
+    control: &Control,
+    expected_size: Option<u64>,
+) -> Result<String> {
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(Error::invalid("Upload source is not a regular file"));
+    }
+    // The upload slot and chunk plan already depend on the captured size.
+    // Bind that size to the exact metadata snapshot used for source identity.
+    if expected_size.is_some_and(|size| before.len() != size) {
+        return Err(Error::integrity("Upload source size changed before hashing"));
     }
     file.seek(SeekFrom::Start(0))?;
     let digest = super::upload_identity::digest(file, control)?;
@@ -248,7 +261,7 @@ pub fn upload(
         .with_timeout(Duration::ZERO)
         .lock()?;
     let states = States::new(&state_path);
-    let identity = source_hash(&mut file, control)?;
+    let identity = source_hash_for_size(&mut file, control, Some(size))?;
     let mut material = Zeroizing::new([0u8; 24]);
     SysRng
         .try_fill_bytes(&mut *material)
@@ -527,4 +540,48 @@ pub fn upload(
         _lease: Some(lease),
         _operation: operation,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod initial_size_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn initial_upload_identity_rejects_size_drift_before_reading() {
+        for actual_size in [16, 18] {
+            let mut temporary = tempfile::NamedTempFile::new().unwrap();
+            temporary.write_all(&[7; 17]).unwrap();
+            let file = temporary.as_file_mut();
+            let size = file.metadata().unwrap().len();
+            file.set_len(actual_size).unwrap();
+            let position = file.stream_position().unwrap();
+
+            let result = source_hash_for_size(file, &Control::new(), Some(size));
+            assert!(matches!(result, Err(Error::Integrity(_))));
+            assert_eq!(file.stream_position().unwrap(), position);
+            // Public unbound identity still represents the held object's current size.
+            let actual = source_hash(file, &Control::new()).unwrap();
+            assert_eq!(
+                source_hash_for_size(file, &Control::new(), Some(actual_size)).unwrap(),
+                actual
+            );
+        }
+    }
+
+    #[test]
+    fn initial_upload_identity_matches_public_hash_at_unchanged_size() {
+        for data in [b"".as_slice(), b"unchanged source".as_slice()] {
+            let mut temporary = tempfile::NamedTempFile::new().unwrap();
+            temporary.write_all(data).unwrap();
+            let file = temporary.as_file_mut();
+            let size = file.metadata().unwrap().len();
+            let control = Control::new();
+            assert_eq!(
+                source_hash_for_size(file, &control, Some(size)).unwrap(),
+                source_hash(file, &control).unwrap()
+            );
+        }
+    }
 }
