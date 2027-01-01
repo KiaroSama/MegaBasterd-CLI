@@ -6,6 +6,9 @@ mod progress_tests;
 #[cfg(test)]
 #[path = "queue_runner_tests.rs"]
 mod runner_tests;
+#[cfg(test)]
+#[path = "queue_summary_tests.rs"]
+mod summary_tests;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -339,7 +342,7 @@ fn run_command_with(
             summary.failed
         )))
     } else if summary.succeeded == 0 {
-        context.output.message("SUCCESS", "Queue is empty.")
+        context.output.message("SUCCESS", "No queue jobs were executed.")
     } else {
         context.output.message(
             "SUCCESS",
