@@ -28,3 +28,31 @@ attribute tests connect only to their owned loopback TLS fixture.
 
 The test implementation and native execution remain separate evidence: fixture
 provenance/hash verification alone is not a passing Rust test or GPU result.
+
+
+## Generated duration-mismatch fixture
+
+`short-video-long-silence.mp4` is an original synthetic test fixture (6,082
+bytes, SHA-256
+`58630bcdf4d07ad50852aa923863db64998f3c2f45f49affe773066276d4e85b`).
+It contains a one-second solid-green 32×24 H.264 video at 5 fps and sixty
+seconds of silent mono AAC audio (8 kHz); no source recording, music,
+personal data or external media is included. It was generated locally
+using FFmpeg 7.1.6 with:
+
+```sh
+ffmpeg -nostdin -hide_banner -loglevel error \
+  -f lavfi -i 'color=c=green:s=32x24:r=5:d=1' \
+  -f lavfi -i 'anullsrc=r=8000:cl=mono' -t 60 \
+  -map 0:v:0 -map 1:a:0 -c:v libx264 -pix_fmt yuv420p \
+  -c:a aac -b:a 8k -threads 2 -y short-video-long-silence.mp4
+```
+
+The checked-in bytes, not a future encoder's potentially different
+container bytes, are pinned by the native test. The existing verified media
+tools need only decode this fixture, not encode H.264 or AAC. Its selected
+video stream has a 1.000000-second duration while the container lasts
+60.000000 seconds. The former rounded 3% container seek asks for 2 seconds,
+past the last video frame; seeking from the video duration produces the
+green JPEG. This is local test media, not evidence of universal seek
+accuracy, GPU use or remote media interoperability.
