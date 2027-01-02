@@ -83,7 +83,12 @@ release binaries do not use Python; this helper runs only as a CI comparison ora
 
 ## Distribution
 
-`cargo run --locked --package xtask -- package` uses already-built Release binaries. Artifacts include
+`cargo run --locked --package xtask -- package` uses already-built Release binaries.
+Both packaging output directories, `dist/` and `.ci-work/distribution/`, must be
+absent or empty real directories. Before rerunning packaging, move previous
+outputs aside; the driver refuses to mix old artifacts with the new distribution
+or delete them. Other CI evidence under `.ci-work/` is unaffected.
+Artifacts include
 all three aliases, SHA256SUMS, project licensing and the matching Cargo source
 package. The manual root enables dedicated owner signing through two protected
 inputs, available only during packaging. Windows Authenticode
