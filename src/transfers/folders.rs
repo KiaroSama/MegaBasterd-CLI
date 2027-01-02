@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -92,4 +93,25 @@ impl TransferJob {
 
 pub fn file_destination(root: &Path, info: &FileInfo, rename: Option<&str>) -> PathBuf {
     root.join(super::planner::filename(rename.unwrap_or(&info.name)))
+}
+
+/// An overwrite may replace a pre-existing file, but must not erase another
+/// result from this same planned batch. Non-overwrite claims retain their
+/// existing unique-name behavior. This checks exact planned paths only.
+pub fn validate_overwrite_destinations<'a>(
+    overwrite: bool,
+    destinations: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    if !overwrite {
+        return Ok(());
+    }
+    let mut seen = HashSet::new();
+    for path in destinations {
+        if !seen.insert(path) {
+            return Err(Error::invalid(
+                "Overwrite batch has duplicate output destinations; choose distinct outputs or omit --overwrite",
+            ));
+        }
+    }
+    Ok(())
 }
