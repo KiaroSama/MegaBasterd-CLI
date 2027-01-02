@@ -166,7 +166,7 @@ pub fn after_batch(
 pub fn upload_log(path: &Path, record: &serde_json::Value) -> Result<()> {
     use crate::platform::secure_files::PrivateDirectory;
     use crate::storage::files::Store;
-    use std::io::{Seek, SeekFrom, Write};
+    use std::io::{Read, Seek, SeekFrom, Write};
     let absolute: PathBuf = if path.is_absolute() {
         path.into()
     } else {
@@ -188,7 +188,14 @@ pub fn upload_log(path: &Path, record: &serde_json::Value) -> Result<()> {
         }
         Err(error) => return Err(error),
     };
-    file.seek(SeekFrom::End(0))?;
+    if file.seek(SeekFrom::End(0))? != 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            file.write_all(b"\n")?;
+        }
+    }
     let clean = crate::terminal::redaction::sanitize(record, true);
     serde_json::to_writer(&mut file, &clean)?;
     writeln!(file)?;
