@@ -528,7 +528,7 @@ fn fetch_chunk_with_send(
         )?);
         let mac = chunks::chunk_mac(&plain, key.aes_key.as_slice(), &key.nonce)?;
         reply.credit()?;
-        let completed = {
+        {
             let mut state = shared.lock().map_err(poisoned)?;
             let Shared {
                 file,
@@ -538,9 +538,10 @@ fn fetch_chunk_with_send(
             } = &mut *state;
             commit_download_chunk(file, state, chunk, &plain, mac, states, File::sync_data)?;
             *completed += chunk.size;
-            *completed
-        };
-        progress.update(item, completed, false)?;
+            // Publish while holding the transfer lock: commit order must also
+            // be progress order (transfer state -> progress state).
+            progress.update(item, *completed, false)?;
+        }
         return Ok(());
     }
     Err(Error::Timeout)

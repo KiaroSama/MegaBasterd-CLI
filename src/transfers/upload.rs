@@ -393,11 +393,13 @@ pub fn upload(
                                     return Ok(());
                                 }
                             };
-                            let completed = shared
-                                .lock()
-                                .map_err(poisoned)?
-                                .accept(chunk, mac, token, &states)?;
-                            progress.update(item, completed, false)?;
+                            {
+                                let mut state = shared.lock().map_err(poisoned)?;
+                                let completed = state.accept(chunk, mac, token, &states)?;
+                                // Preserve receipt order when publishing progress
+                                // (transfer state -> progress state).
+                                progress.update(item, completed, false)?;
+                            }
                         }
                     };
                     if let Err(error) = run()
