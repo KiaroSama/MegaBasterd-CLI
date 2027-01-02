@@ -75,6 +75,16 @@ pub fn content_disposition(name: &str) -> String {
     format!("inline; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+fn validate_header_token(token: Option<&str>, query_token: bool) -> Result<()> {
+    // Authorization header parsing trims whitespace before comparing the credential.
+    if !query_token && token.is_some_and(|value| value.trim() != value) {
+        return Err(Error::invalid(
+            "Header-only stream tokens must not start or end with whitespace",
+        ));
+    }
+    Ok(())
+}
+
 impl StreamServer {
     pub fn bind(
         host: &str,
@@ -92,6 +102,7 @@ impl StreamServer {
                 "Stream token is oversized or contains controls",
             ));
         }
+        validate_header_token(token.as_deref(), query_token)?;
         let token = token.filter(|value| !value.is_empty());
         if !loopback_host(host) && token.as_ref().is_none_or(|value| value.trim().is_empty()) {
             return Err(Error::invalid(
@@ -369,3 +380,7 @@ fn media_type(name: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+#[cfg(test)]
+#[path = "streaming_token_tests.rs"]
+mod token_tests;
