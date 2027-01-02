@@ -323,7 +323,7 @@ pub(super) fn run_with(
         Wizard::Upload => std::iter::once("mb".into())
             .chain(std::iter::once("upload".into()))
             .chain(
-                split_arguments(get("paths"))
+                upload_paths(get("paths"))
                     .into_iter()
                     .map(OsString::from),
             )
@@ -404,6 +404,19 @@ pub(super) fn run_with(
         arguments.push("--no-verify".into());
     }
     Ok(Outcome::Ready(arguments))
+}
+
+#[cfg(test)]
+#[path = "menu_upload_path_tests.rs"]
+mod upload_path_tests;
+
+fn upload_paths(paths: &str) -> Vec<String> {
+    let path = Path::new(paths);
+    if path.is_file() || path.is_dir() {
+        vec![paths.to_owned()]
+    } else {
+        split_arguments(paths)
+    }
 }
 
 fn whole_number(text: &str) -> Option<String> {
