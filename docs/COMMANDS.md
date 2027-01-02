@@ -190,6 +190,14 @@ Logout and remove are different operations, not aliases.
 | `mb queue reset` | Explicitly confirm discarding current queue; corrupt data is preserved first. |
 | `mb queue run` | `VAULT`; execute jobs under leases/heartbeats. |
 
+A newly queued, nonempty relative download output is bound to the enqueue
+process's working directory, without normalizing path components. An already
+absolute path is preserved as supplied; ambiguous drive-relative or rooted
+Windows paths are refused. The directory need not exist yet. Clipboard watch
+captures an explicit output or a nonempty configured download path at startup.
+An empty destination still selects the configured/default output at execution
+time. Older saved destinations are not rewritten.
+
 Queue payloads are encrypted. Atomic claim/generation checks prevent stale
 owners from finishing another owner's job. Unknown remote mutation remains
 active for reconciliation rather than automatically retrying it. Corrupt/future

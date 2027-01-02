@@ -364,6 +364,60 @@ pub fn handle(
     )
 }
 
+/// Bind a concrete output to the producer's working directory, without touching it.
+pub(super) fn queued_download_destination(path: &std::path::Path) -> Result<String> {
+    queued_download_destination_with(path, std::env::current_dir)
+}
+
+fn queued_download_destination_with(
+    path: &std::path::Path,
+    current_dir: impl FnOnce() -> std::io::Result<std::path::PathBuf>,
+) -> Result<String> {
+    if path.as_os_str().is_empty() {
+        // Empty retains the configured/default output selected when the queue runs.
+        return Ok(String::new());
+    }
+    let absolute = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        if path.has_root()
+            || matches!(path.components().next(), Some(std::path::Component::Prefix(_)))
+        {
+            return Err(Error::invalid(
+                "Queued download destination must be absolute or relative to the current directory",
+            ));
+        }
+        current_dir()?.join(path)
+    };
+    absolute
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::invalid("Queued download destination is not UTF-8"))
+}
+
+/// Watch captures the selected nonempty configuration when the watcher starts.
+pub(super) fn watch_download_destination(
+    output: Option<&std::path::Path>,
+    configured: &str,
+) -> Result<String> {
+    watch_download_destination_with(output, configured, std::env::current_dir)
+}
+
+fn watch_download_destination_with(
+    output: Option<&std::path::Path>,
+    configured: &str,
+    current_dir: impl FnOnce() -> std::io::Result<std::path::PathBuf>,
+) -> Result<String> {
+    queued_download_destination_with(
+        output.unwrap_or_else(|| std::path::Path::new(configured)),
+        current_dir,
+    )
+}
+
+#[cfg(test)]
+#[path = "queue_destination_tests.rs"]
+mod destination_tests;
+
 fn handle_with(
     context: &mut Context,
     command: args::Queue,
@@ -403,7 +457,7 @@ fn handle_with(
         } => {
             let payload = QueuePayload {
                 source: url,
-                destination: output,
+                destination: queued_download_destination(std::path::Path::new(&output))?,
                 account: None,
                 password,
                 error: None,
