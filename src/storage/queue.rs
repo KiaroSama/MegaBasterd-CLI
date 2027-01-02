@@ -95,6 +95,7 @@ impl QueuePayload {
 pub struct QueueItem {
     pub id: String,
     pub kind: JobType,
+    /// Bytes observed at CLI upload admission; zero for unknown/legacy sizes.
     pub size: u64,
     pub status: JobStatus,
     pub created_iso: String,
@@ -376,10 +377,23 @@ impl Queue {
         Self::decode(item, &self.key(false)?)
     }
     pub fn add(&self, kind: JobType, payload: &QueuePayload) -> Result<String> {
+        self.add_with_size(kind, payload, 0)
+    }
+
+    pub(crate) fn add_upload(&self, payload: &QueuePayload, observed_size: u64) -> Result<String> {
+        self.add_with_size(JobType::Upload, payload, observed_size)
+    }
+
+    fn add_with_size(
+        &self,
+        kind: JobType,
+        payload: &QueuePayload,
+        observed_size: u64,
+    ) -> Result<String> {
         payload.validate()?;
         let locked = self.store.lock()?;
-        let mut data = self.load(&locked)?;
-        if data.items.len() >= MAX_ITEMS {
+        let mut queue_data = self.load(&locked)?;
+        if queue_data.items.len() >= MAX_ITEMS {
             return Err(Error::invalid("Queue is full"));
         }
         if payload.error.is_some() {
@@ -387,11 +401,11 @@ impl Queue {
                 "A new queue job cannot carry an execution error",
             ));
         }
-        let key = self.key(data.items.is_empty())?;
+        let key = self.key(queue_data.items.is_empty())?;
         let mut item = QueueItem {
             id: random_id()?,
             kind,
-            size: 0,
+            size: observed_size,
             status: JobStatus::Pending,
             created_iso: utc_now_rfc3339(),
             finished_iso: None,
@@ -400,15 +414,15 @@ impl Queue {
             lease_epoch: 0,
             enc_payload: String::new(),
         };
-        if data.items.iter().any(|existing| existing.id == item.id) {
+        if queue_data.items.iter().any(|existing| existing.id == item.id) {
             return Err(Error::protocol(
                 "Queue ID collision; retry the add operation",
             ));
         }
         item.enc_payload = Self::seal(&item, payload, &key)?;
         let id = item.id.clone();
-        data.items.push(item);
-        locked.save(&data)?;
+        queue_data.items.push(item);
+        locked.save(&queue_data)?;
         Ok(id)
     }
     fn live(item: &QueueItem, now: Timestamp) -> Result<bool> {
