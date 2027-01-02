@@ -8,6 +8,9 @@ use super::menu::split_arguments;
 use crate::error::Result;
 
 #[cfg(test)]
+#[path = "menu_settings_input_tests.rs"]
+mod settings_input_tests;
+#[cfg(test)]
 #[path = "menu_wizard_tests.rs"]
 mod tests;
 #[cfg(test)]
@@ -295,6 +298,25 @@ pub(super) fn run_with(
         } else {
             value
         };
+        let setting = match wizard {
+            Wizard::DownloadWorkers => Some((
+                "max_workers",
+                "Enter a worker count between 1 and 64.",
+            )),
+            Wizard::SpeedLimit => Some((
+                "speed_limit_kbps",
+                "Enter a supported nonnegative speed limit (0 = unlimited).",
+            )),
+            _ => None,
+        };
+        if let Some((key, message)) = setting
+            && crate::storage::config::Config::default()
+                .set_text(key, value.as_str())
+                .is_err()
+        {
+            notice(message)?;
+            continue;
+        }
         values[index] = value;
         index += 1;
     }
