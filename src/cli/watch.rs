@@ -81,12 +81,8 @@ pub fn dispatch(
     let delay = Duration::try_from_secs_f64(interval)
         .map_err(|_| Error::invalid("Clipboard interval exceeds its supported duration"))?;
     let queue = Queue::new(context.paths.queue());
-    let destination = match output {
-        Some(path) => super::queue::queued_download_destination(&path)?,
-        None => super::queue::queued_download_destination(std::path::Path::new(
-            &context.config.download_path,
-        ))?,
-    };
+    let destination =
+        super::queue::watch_download_destination(output.as_deref(), &context.config.download_path)?;
     drive(
         context,
         &queue,

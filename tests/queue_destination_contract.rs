@@ -112,12 +112,12 @@ fn queued_download_destination_survives_a_different_working_directory() -> Resul
     assert!(saved.is_absolute());
     assert_eq!(
         saved,
-        std::path::absolute(enqueue.join("chapter files/episode"))?
+        enqueue.join("chapter files/episode")
     );
     assert_eq!(restart.join(saved).as_path(), saved);
     assert_eq!(
         Path::new(&payloads[1].destination),
-        std::path::absolute(&explicit)?
+        explicit
     );
     assert!(payloads[2].destination.is_empty());
     assert_eq!(items[3].id, legacy);
