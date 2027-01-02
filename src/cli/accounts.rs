@@ -301,19 +301,54 @@ pub(super) fn dispatch_with_mfa(
     }
 }
 
-/// Bulk-add accounts from `EMAIL#PASSWORD` lines, the format the upstream GUI
-/// exports and imports. A malformed or repeated line is skipped and counted
-/// rather than aborting the batch, so one bad row cannot block the rest.
-fn import(context: &mut Context, path: &std::path::Path, passphrase: Option<&str>) -> Result<()> {
-    const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024;
+
+fn read_import_file(file: &std::fs::File) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    if !file.metadata()?.is_file() {
+        return Err(Error::invalid("Account import requires a regular file"));
+    }
+    // Enforce the size limit on the held handle, including growth during the read.
+    crate::storage::files::read_bounded(file, MAX_IMPORT_BYTES).map_err(|error| match error {
+        Error::Corrupt(_) => Error::invalid("Account file exceeds the 4 MiB import limit"),
+        _ => Error::invalid("Account file must be readable UTF-8 text"),
+    })
+}
+
+fn import_bytes(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    // Follow a selected path to a regular file as the CLI parser does.
     let metadata = std::fs::metadata(path)?;
-    if metadata.len() > MAX_BYTES {
+    if !metadata.is_file() {
+        return Err(Error::invalid("Account import requires a regular file"));
+    }
+    if metadata.len() > MAX_IMPORT_BYTES {
         return Err(Error::invalid(
             "Account file exceeds the 4 MiB import limit",
         ));
     }
-    let text = std::fs::read_to_string(path)
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
         .map_err(|_| Error::invalid("Account file must be readable UTF-8 text"))?;
+    read_import_file(&file)
+}
+
+fn import_text(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes)
+        .map_err(|_| Error::invalid("Account file must be readable UTF-8 text"))
+}
+
+/// Bulk-add accounts from `EMAIL#PASSWORD` lines, the format the upstream GUI
+/// exports and imports. A malformed or repeated line is skipped and counted
+/// rather than aborting the batch, so one bad row cannot block the rest.
+fn import(context: &mut Context, path: &std::path::Path, passphrase: Option<&str>) -> Result<()> {
+    let bytes = import_bytes(path)?;
+    let text = import_text(&bytes)?;
     let vault = context.vault(passphrase)?;
     let store = context.accounts();
     let (mut added, mut skipped) = (0u32, 0u32);
@@ -490,3 +525,7 @@ fn refresh_all(context: &mut Context, auth: VaultOptions) -> Result<()> {
             .message("INFO", "All account quotas refreshed.")
     }
 }
+
+#[cfg(test)]
+#[path = "account_import_input_tests.rs"]
+mod import_input_tests;
