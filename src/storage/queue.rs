@@ -378,7 +378,39 @@ impl Queue {
     pub fn add(&self, kind: JobType, payload: &QueuePayload) -> Result<String> {
         payload.validate()?;
         let locked = self.store.lock()?;
-        let mut data = self.load(&locked)?;
+        let data = self.load(&locked)?;
+        self.append(&locked, data, kind, payload)
+    }
+
+    /// A clipboard watcher queues a source only if it is not already pending.
+    /// The check and append share the same store lock, unlike separate list/add calls.
+    pub fn add_watch(&self, payload: &QueuePayload) -> Result<Option<String>> {
+        let locked = self.store.lock()?;
+        let data = self.load(&locked)?;
+        if !data.items.is_empty() {
+            let key = self.key(false)?;
+            for item in data
+                .items
+                .iter()
+                .filter(|item| item.status == JobStatus::Pending)
+            {
+                if Self::decode(item, &key)?.source == payload.source {
+                    return Ok(None);
+                }
+            }
+        }
+        payload.validate()?;
+        self.append(&locked, data, JobType::Download, payload)
+            .map(Some)
+    }
+
+    fn append(
+        &self,
+        locked: &LockedStore,
+        mut data: QueueData,
+        kind: JobType,
+        payload: &QueuePayload,
+    ) -> Result<String> {
         if data.items.len() >= MAX_ITEMS {
             return Err(Error::invalid("Queue is full"));
         }

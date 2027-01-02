@@ -73,6 +73,8 @@ pub fn dispatch(
     run: bool,
     auth: args::VaultOptions,
 ) -> Result<()> {
+    use self::drive_with as drive;
+
     if !interval.is_finite() || !(0.05..=3600.0).contains(&interval) {
         return Err(Error::invalid(
             "Clipboard interval must be between 0.05 and 3600 seconds",
@@ -94,7 +96,7 @@ pub fn dispatch(
         },
         clipboard,
         |context| context.control.wait(delay),
-        |queue, payload| queue.add(JobType::Download, payload),
+        Queue::add_watch,
     )
 }
 
@@ -104,13 +106,39 @@ struct WatchOptions {
     auth: args::VaultOptions,
 }
 
+#[cfg(test)]
 fn drive(
+    context: &mut Context,
+    queue: &Queue,
+    options: &WatchOptions,
+    read: impl FnMut(&Context) -> Result<String>,
+    wait: impl FnMut(&Context) -> Result<()>,
+    mut add: impl FnMut(&Queue, &QueuePayload) -> Result<String>,
+) -> Result<()> {
+    drive_with(context, queue, options, read, wait, |queue, payload| {
+        // Legacy fixture callbacks model explicit queue.add, not add_watch.
+        // Preserve their pending-source precheck; production uses the atomic
+        // Queue::add_watch path and never enters this test-only adapter.
+        for item in queue
+            .list()?
+            .iter()
+            .filter(|item| item.status == JobStatus::Pending)
+        {
+            if queue.payload(item)?.source == payload.source {
+                return Ok(None);
+            }
+        }
+        add(queue, payload).map(Some)
+    })
+}
+
+fn drive_with(
     context: &mut Context,
     queue: &Queue,
     options: &WatchOptions,
     mut read: impl FnMut(&Context) -> Result<String>,
     mut wait: impl FnMut(&Context) -> Result<()>,
-    mut add: impl FnMut(&Queue, &QueuePayload) -> Result<String>,
+    mut add: impl FnMut(&Queue, &QueuePayload) -> Result<Option<String>>,
 ) -> Result<()> {
     // Refuse pre-existing corruption before starting a clipboard backend.
     queue.list()?;
@@ -139,29 +167,6 @@ fn drive(
             if !links::is_mega_url(value) {
                 continue;
             }
-            let items = match queue.list() {
-                Ok(items) => items,
-                Err(Error::Busy(_)) => {
-                    context
-                        .output
-                        .message("WARNING", "Queue is busy; copy the link again to retry.")?;
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            let mut duplicate = false;
-            for item in items
-                .iter()
-                .filter(|item| item.status == JobStatus::Pending)
-            {
-                if queue.payload(item)?.source == value {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if duplicate {
-                continue;
-            }
             let payload = QueuePayload {
                 source: value.into(),
                 destination: options.destination.clone(),
@@ -170,7 +175,8 @@ fn drive(
                 error: None,
             };
             match add(queue, &payload) {
-                Ok(id) => context.output.message(
+                Ok(None) => continue,
+                Ok(Some(id)) => context.output.message(
                     "SUCCESS",
                     &format!("Queued {} as {id}", crate::terminal::redaction::text(value)),
                 )?,
