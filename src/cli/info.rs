@@ -12,14 +12,7 @@ use crate::protocol::{
 use crate::transfers::planner;
 
 pub fn folder_document(link: &ParsedLink, tree: &Tree) -> Result<Value> {
-    let selected = link
-        .subpath
-        .as_deref()
-        .map(|handle| {
-            tree.node(handle)
-                .ok_or_else(|| Error::invalid("Selected shared node was not found"))
-        })
-        .transpose()?;
+    let selected = metadata::selected_share_node(link, tree)?;
     if let Some(node) = selected.filter(|node| node.is_file()) {
         return Ok(json!({"type":"File (in folder share)","name":node.name,
             "folder_id":link.public_id,"file_handle":node.handle,"size":node.size}));

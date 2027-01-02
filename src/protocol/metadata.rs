@@ -4,7 +4,7 @@ use zeroize::Zeroizing;
 use super::{
     api::{Api, field, string},
     links::{LinkType, ParsedLink, require_link_key},
-    nodes::Tree,
+    nodes::{Node, Tree},
 };
 use crate::crypto::wire;
 use crate::error::{Error, Result};
@@ -164,6 +164,35 @@ pub fn file(api: &mut Api, link: &ParsedLink) -> Result<FileInfo> {
     })
 }
 
+/// Validate the declared nested selector before choosing the download scope.
+pub(crate) fn selected_share_node<'a>(
+    link: &ParsedLink,
+    tree: &'a Tree,
+) -> Result<Option<&'a Node>> {
+    let selected = link
+        .subpath
+        .as_deref()
+        .map(|handle| {
+            tree.node(handle)
+                .ok_or_else(|| Error::invalid("Selected shared node was not found"))
+        })
+        .transpose()?;
+    match link.kind {
+        LinkType::FileInFolder if !selected.is_some_and(Node::is_file) => {
+            Err(Error::invalid("File-in-folder link needs a selected file"))
+        }
+        LinkType::FolderInFolder if !selected.is_some_and(Node::is_folder) => {
+            Err(Error::invalid("Folder-in-folder link needs a selected folder"))
+        }
+        _ => Ok(selected),
+    }
+}
+
+fn folder_jobs(link: &ParsedLink, tree: &Tree) -> Result<Vec<Job>> {
+    let selected = selected_share_node(link, tree)?;
+    plan(tree, selected.map(|node| node.handle.as_str()))
+}
+
 pub fn folder(api: &mut Api, link: &ParsedLink) -> Result<(Tree, Vec<Job>)> {
     if !matches!(
         link.kind,
@@ -177,7 +206,7 @@ pub fn folder(api: &mut Api, link: &ParsedLink) -> Result<(Tree, Vec<Job>)> {
         &[("n", &link.public_id)],
     )?;
     let tree = Tree::decode(&listing, &key)?;
-    let jobs = plan(&tree, link.subpath.as_deref())?;
+    let jobs = folder_jobs(link, &tree)?;
     Ok((tree, jobs))
 }
 
@@ -199,3 +228,7 @@ pub fn folder_file(api: &mut Api, link: &ParsedLink, job: &Job) -> Result<FileIn
 #[cfg(test)]
 #[path = "metadata_peer_tests.rs"]
 mod peer_tests;
+
+#[cfg(test)]
+#[path = "metadata_selection_tests.rs"]
+mod selection_tests;
