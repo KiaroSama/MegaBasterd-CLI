@@ -13,6 +13,9 @@ mod tests;
 #[cfg(test)]
 #[path = "menu_yes_no_tests.rs"]
 mod yes_no_tests;
+#[cfg(test)]
+#[path = "menu_worker_bounds_tests.rs"]
+mod worker_bounds_tests;
 
 #[derive(Clone, Copy)]
 pub(super) enum Wizard {
@@ -291,6 +294,19 @@ pub(super) fn run_with(
                 notice("Enter a whole number >= 0.")?;
                 continue;
             };
+            let bound = match step.key {
+                "workers" => Some((64, "Enter a worker count between 1 and 64.")),
+                "parallel" => Some((32, "Enter a parallel file count between 1 and 32.")),
+                _ => None,
+            };
+            if let Some((max, message)) = bound
+                && !number
+                    .parse::<u32>()
+                    .is_ok_and(|count| (1..=max).contains(&count))
+            {
+                notice(message)?;
+                continue;
+            }
             Zeroizing::new(number)
         } else {
             value
