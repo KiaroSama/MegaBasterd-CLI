@@ -28,6 +28,17 @@ const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_JPEG_BYTES: usize = 1024 * 1024;
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(30);
 
+// The final image::JpegEncoder writes square-pixel JPEG metadata. Fit the
+// decoded video's display aspect into the coded-size/250px box before that
+// re-encode, using only the portable scale filter (also in the minimal CI pair).
+// Unknown SAR defaults to one in FFmpeg; guard nonpositive/nonfinite SAR too.
+const VIDEO_THUMBNAIL_SCALE: &str = concat!(
+    "scale='max(1,min(min(250,iw),round(min(250,ih)*iw*",
+    "if(gt(sar,0)*not(isinf(sar)),sar,1)/ih)))':",
+    "'max(1,min(min(250,ih),round(min(250,iw)*ih/iw/",
+    "if(gt(sar,0)*not(isinf(sar)),sar,1))))'"
+);
+
 #[derive(Debug)]
 pub struct Thumbnail {
     pub jpeg: Vec<u8>,
@@ -339,7 +350,11 @@ fn media_thumbnail(
             "-sn",
             "-dn",
             "-vf",
-            "scale='min(250,iw)':'min(250,ih)':force_original_aspect_ratio=decrease",
+            if video {
+                VIDEO_THUMBNAIL_SCALE
+            } else {
+                "scale='min(250,iw)':'min(250,ih)':force_original_aspect_ratio=decrease"
+            },
             "-f",
             "image2pipe",
             "-vcodec",
