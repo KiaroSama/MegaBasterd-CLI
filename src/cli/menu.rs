@@ -8,6 +8,9 @@ mod account_tests;
 #[cfg(test)]
 #[path = "menu_flow_tests.rs"]
 mod flow_tests;
+#[cfg(test)]
+#[path = "menu_elc_upsert_tests.rs"]
+mod elc_upsert_tests;
 
 use super::menu_wizard::{self, Outcome, Wizard};
 use crate::error::Result;
@@ -139,22 +142,30 @@ fn run_in_context(
             &context.config.log_level
         })?;
         context.event("MENU", "Menu started", &serde_json::json!({}));
-        run_with(&context.output, &context.paths.output, read, |arguments| {
-            let mut forwarded = vec![OsString::from("mb")];
-            if cli.quiet {
-                forwarded.push("-q".into());
-            }
-            if cli.verbose > 0 {
-                forwarded.push(format!("-{}", "v".repeat(usize::from(cli.verbose))).into());
-            }
-            if cli.no_log_file {
-                forwarded.push("--no-log-file".into());
-            } else if cli.log_file {
-                forwarded.push("--log-file".into());
-            }
-            forwarded.extend(arguments.into_iter().skip(1));
-            dispatch(forwarded)
-        })
+        run_with_intent(
+            &context.output,
+            &context.paths.output,
+            read,
+            |wizard, arguments| {
+                if matches!(wizard, Some(Wizard::Elc)) {
+                    return save_elc_wizard(context, &arguments);
+                }
+                let mut forwarded = vec![OsString::from("mb")];
+                if cli.quiet {
+                    forwarded.push("-q".into());
+                }
+                if cli.verbose > 0 {
+                    forwarded.push(format!("-{}", "v".repeat(usize::from(cli.verbose))).into());
+                }
+                if cli.no_log_file {
+                    forwarded.push("--no-log-file".into());
+                } else if cli.log_file {
+                    forwarded.push("--log-file".into());
+                }
+                forwarded.extend(arguments.into_iter().skip(1));
+                dispatch(forwarded)
+            },
+        )
     })
     .unwrap_or_else(|diagnostic| {
         crate::terminal::panic_report::record(
@@ -175,11 +186,45 @@ fn run_in_context(
     result
 }
 
+fn save_elc_wizard(context: &super::context::Context, arguments: &[OsString]) -> i32 {
+    let result = (|| {
+        let value = arguments
+            .get(4)
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| crate::error::Error::invalid("Invalid ELC wizard input"))?;
+        // The store reads and validates the current document under its lock, rather
+        // than using the potentially stale configuration captured at menu startup.
+        context.config_store.upsert_elc_host(value)?;
+        context
+            .output
+            .message("INFO", "Configuration setting saved.")
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            context.report_error(&error);
+            error.exit_code()
+        }
+    }
+}
+
+#[cfg(test)]
 fn run_with(
     output: &Output,
     output_directory: &Path,
-    mut read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
+    read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
     mut dispatch: impl FnMut(Vec<OsString>) -> i32,
+) -> Result<()> {
+    run_with_intent(output, output_directory, read, |_, arguments| {
+        dispatch(arguments)
+    })
+}
+
+fn run_with_intent(
+    output: &Output,
+    output_directory: &Path,
+    mut read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
+    mut dispatch: impl FnMut(Option<Wizard>, Vec<OsString>) -> i32,
 ) -> Result<()> {
     loop {
         let Some(choice) = choose_with(
@@ -240,7 +285,7 @@ fn run_with(
                     |question| {
                         read(question, false).map(|answer| answer.map(|answer| answer.to_string()))
                     },
-                    &mut dispatch,
+                    |arguments| dispatch(None, arguments),
                 )?
             };
             if !keep_menu {
@@ -355,12 +400,12 @@ fn wizard_action(
     wizard: Wizard,
     output_directory: &Path,
     read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
-    mut dispatch: impl FnMut(Vec<OsString>) -> i32,
+    mut dispatch: impl FnMut(Option<Wizard>, Vec<OsString>) -> i32,
 ) -> Result<bool> {
     match menu_wizard::run_with(wizard, output_directory, read, |message| {
         output.message("WARNING", message)
     })? {
-        Outcome::Ready(arguments) => report(output, dispatch(arguments))?,
+        Outcome::Ready(arguments) => report(output, dispatch(Some(wizard), arguments))?,
         Outcome::Back => (),
         Outcome::Quit => return Ok(false),
     }
