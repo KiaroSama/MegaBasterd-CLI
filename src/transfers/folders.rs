@@ -30,18 +30,19 @@ pub fn select_jobs(
     match selected {
         None => Ok(jobs),
         Some(indices) => {
-            if indices
-                .iter()
-                .any(|index| *index == 0 || *index > jobs.len())
-            {
-                return Err(Error::invalid(
-                    "Selected file index is outside the filtered manifest",
-                ));
+            let mut included = vec![false; jobs.len()];
+            for &index in indices {
+                if index == 0 || index > jobs.len() {
+                    return Err(Error::invalid(
+                        "Selected file index is outside the filtered manifest",
+                    ));
+                }
+                included[index - 1] = true;
             }
             Ok(jobs
                 .into_iter()
                 .enumerate()
-                .filter(|(index, _)| indices.contains(&(index + 1)))
+                .filter(|(index, _)| included[*index])
                 .map(|(_, job)| job)
                 .collect())
         }
