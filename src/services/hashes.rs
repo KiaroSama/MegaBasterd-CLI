@@ -48,11 +48,14 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
 
-    fn source(bytes: &[u8]) -> Result<File> {
-        let mut file = tempfile::tempfile()?;
+    fn source(bytes: &[u8]) -> Result<(crate::test_support::TempDir, File)> {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".ci-work/file-checksum");
+        std::fs::create_dir_all(&base)?;
+        let scratch = crate::test_support::tempdir_in(base)?;
+        let mut file = tempfile::tempfile_in(scratch.path())?;
         file.write_all(bytes)?;
         file.rewind()?;
-        Ok(file)
+        Ok((scratch, file))
     }
 
     #[test]
@@ -61,7 +64,7 @@ mod tests {
             (Vec::new(), "d41d8cd98f00b204e9800998ecf8427e"),
             ([b'A', b'B'].repeat(65_536), "6b6155adb17eba1b139ede1f59a63bb0"),
         ] {
-            let mut file = source(&bytes)?;
+            let (_scratch, mut file) = source(&bytes)?;
             assert_eq!(checksum(&mut file, |_| Ok(()))?, expected);
         }
         Ok(())
@@ -70,7 +73,7 @@ mod tests {
     #[test]
     fn rejects_shortened_and_extended_files_between_reads() -> Result<()> {
         for size in [65_536, 131_073] {
-            let mut file = source(&vec![b'A'; 131_072])?;
+            let (_scratch, mut file) = source(&vec![b'A'; 131_072])?;
             let mut first = true;
             let error = checksum(&mut file, |held| {
                 if first {
@@ -87,7 +90,7 @@ mod tests {
 
     #[test]
     fn rejects_same_length_rewrite_with_changed_mtime_between_reads() -> Result<()> {
-        let mut file = source(&vec![b'A'; 131_072])?;
+        let (_scratch, mut file) = source(&vec![b'A'; 131_072])?;
         file.set_times(
             FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
         )?;
