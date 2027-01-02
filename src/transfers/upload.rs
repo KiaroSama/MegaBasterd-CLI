@@ -135,15 +135,15 @@ pub fn source_hash(file: &mut File, control: &Control) -> Result<String> {
     if before.len() != after.len() || before.modified()? != after.modified()? {
         return Err(Error::integrity("Source changed while hashing"));
     }
+    let timestamp = match before.modified()?.duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => duration.as_nanos().to_string(),
+        Err(error) => format!("-{}", error.duration().as_nanos()),
+    };
     Ok(format!(
         "{}:{}:{}:{}",
         file_identity(file)?,
         before.len(),
-        before
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| Error::invalid("Source modification timestamp is invalid"))?
-            .as_nanos(),
+        timestamp,
         hex::encode(digest)
     ))
 }
