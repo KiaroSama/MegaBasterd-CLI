@@ -94,5 +94,9 @@ Published binaries need matching Corresponding Source and applicable dependency 
 Keep credentials, logs, caches, generated media tools and user data out of Git
 and out of release archives.
 
+Use the same Cargo configuration for the Release build and packaging. The driver
+gets the effective artifact root from Cargo metadata, including a configured
+`target-dir`, while retaining its existing explicit `CARGO_BUILD_TARGET` suffix.
+
 See [migration notes](docs/MIGRATION.md), [upstream review](docs/UPSTREAM.md),
 [architecture](docs/ARCHITECTURE.md), and [security policy](SECURITY.md).
