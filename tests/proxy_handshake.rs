@@ -61,6 +61,38 @@ fn connect_uses_exact_numeric_destination_and_preserves_tunnel_bytes() {
 }
 
 #[test]
+fn connect_accepts_exact_http_success_codes_without_consuming_tunnel_bytes() {
+    let target: SocketAddr = "1.1.1.1:443".parse().unwrap();
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+        for status in 200..=299 {
+            let response = format!("{version} {status} Fixture\r\n\r\nTLS");
+            let mut fixture = peer(response.as_bytes());
+            connect(&mut fixture, target, None).unwrap();
+            let mut tail = String::new();
+            fixture.read_to_string(&mut tail).unwrap();
+            assert_eq!(tail, "TLS", "{version} {status}");
+        }
+    }
+    for status in ["199", "301", "407", "502", "20", "2000", "+200", "2a0"] {
+        let response = format!("HTTP/1.1 {status} Fixture\r\n\r\n");
+        assert!(connect(&mut peer(response.as_bytes()), target, None).is_err());
+    }
+    let denied = connect(
+        &mut peer(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"),
+        target,
+        None,
+    );
+    assert!(matches!(denied, Err(megabasterd_cli::error::Error::Auth(_))));
+    for response in [
+        b"HTTP/1.1 201 Fixture\r\nContent-Length: 1\r\n\r\n".as_slice(),
+        b"HTTP/1.1 204 Fixture\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 299 Fixture\r\nBad Name: x\r\n\r\n",
+    ] {
+        assert!(connect(&mut peer(response), target, None).is_err());
+    }
+}
+
+#[test]
 fn socks_five_sends_numeric_ip_and_never_silently_drops_authentication() {
     let target: SocketAddr = "1.1.1.1:443".parse().unwrap();
     let mut reply = peer(&[5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
