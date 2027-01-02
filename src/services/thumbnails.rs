@@ -9,8 +9,8 @@ use std::{
 };
 
 use image::{
-    DynamicImage, GenericImageView, ImageReader, Limits, codecs::jpeg::JpegEncoder,
-    imageops::FilterType,
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
+    codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation,
 };
 use serde_json::Value;
 
@@ -98,14 +98,24 @@ fn thumbnail_dimensions(width: u32, height: u32) -> (u32, u32) {
 }
 
 fn from_image(image: DynamicImage, warning: Option<String>) -> Result<Thumbnail> {
+    from_image_oriented(image, warning, Orientation::NoTransforms)
+}
+
+fn from_image_oriented(
+    image: DynamicImage,
+    warning: Option<String>,
+    orientation: Orientation,
+) -> Result<Thumbnail> {
     dimensions(image.width(), image.height())?;
     // Match Pillow's closest-aspect floor/ceil selection and never enlarge small input.
     let size = thumbnail_dimensions(image.width(), image.height());
-    let image = if size != image.dimensions() {
+    let mut image = if size != image.dimensions() {
         image.resize_exact(size.0, size.1, FilterType::CatmullRom)
     } else {
         image
     };
+    // Apply EXIF only after bounding the thumbnail, avoiding a full-image rotation.
+    image.apply_orientation(orientation);
     let rgb = image.to_rgb8();
     let (width, height) = rgb.dimensions();
     let mut jpeg = Vec::new();
@@ -150,15 +160,27 @@ fn image_thumbnail(input: &mut File, control: &Control) -> Result<Thumbnail> {
             "Image source exceeds the 128 MiB encoded-input limit",
         ));
     }
-    let (width, height) = reader(BufReader::new(&mut *input))?
-        .into_dimensions()
-        .map_err(|_| Error::invalid("Cannot read image dimensions within decoder limits"))?;
-    dimensions(width, height)?;
+    let orientation = {
+        let preflight = reader(BufReader::new(&mut *input))?;
+        let is_jpeg = preflight.format() == Some(ImageFormat::Jpeg);
+        let mut decoder = preflight
+            .into_decoder()
+            .map_err(|_| Error::invalid("Cannot read image dimensions within decoder limits"))?;
+        let (width, height) = decoder.dimensions();
+        dimensions(width, height)?;
+        control.checkpoint()?;
+        if is_jpeg {
+            decoder.orientation().unwrap_or(Orientation::NoTransforms)
+        } else {
+            Orientation::NoTransforms
+        }
+    };
+    // Keep the original bounded ImageReader::decode path, including its allocation reservation.
     input.seek(SeekFrom::Start(0))?;
     control.checkpoint()?;
     let image = decode(BufReader::new(input))?;
     control.checkpoint()?;
-    from_image(image, None)
+    from_image_oriented(image, None, orientation)
 }
 
 fn extension(source: &Path) -> Result<String> {
