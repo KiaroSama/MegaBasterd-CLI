@@ -353,6 +353,9 @@ pub fn merge_parts(
     } else {
         None
     };
+    if total == 0 {
+        progress(&mut on_progress, 0, 0)?;
+    }
     let refs: Vec<&File> = parts.iter().chain(checksum.iter()).collect();
     let mut stage = StagedOutput::new(&target, overwrite, &refs)?;
     let mut hash = Sha1::new();
