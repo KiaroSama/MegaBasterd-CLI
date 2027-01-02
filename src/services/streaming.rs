@@ -282,12 +282,7 @@ impl StreamServer {
                 continue;
             }
             ranges::validate_response(status, reply.response.headers(), range, size)?;
-            if reply
-                .response
-                .headers()
-                .get(reqwest::header::CONTENT_ENCODING)
-                .is_some_and(|value| value != "identity")
-            {
+            if unexpected_content_encoding(reply.response.headers()) {
                 return Err(Error::protocol(
                     "CDN stream unexpectedly uses content encoding",
                 ));
@@ -299,6 +294,16 @@ impl StreamServer {
         ))
     }
 }
+
+fn unexpected_content_encoding(headers: &HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|value| !value.as_bytes().eq_ignore_ascii_case(b"identity"))
+}
+
+#[cfg(test)]
+#[path = "streaming_content_coding_tests.rs"]
+mod content_coding_tests;
 
 fn pump(
     upstream: &mut impl Read,
