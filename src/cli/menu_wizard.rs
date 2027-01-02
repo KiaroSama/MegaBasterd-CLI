@@ -309,14 +309,23 @@ pub(super) fn run_with(
         Wizard::Download => {
             let source = get("source");
             let mut head = vec!["mb".into(), "download".into()];
-            if Path::new(source).exists()
-                && !["mega.nz/", "mega.co.nz/", "mc://", "mega://"]
-                    .iter()
-                    .any(|marker| source.contains(marker))
-            {
+            let local_input = |path: &str| {
+                Path::new(path).exists()
+                    && !["mega.nz/", "mega.co.nz/", "mc://", "mega://"]
+                        .iter()
+                        .any(|marker| path.contains(marker))
+            };
+            if local_input(source) {
                 head.extend(["-i".into(), source.into()]);
             } else {
-                head.extend(split_arguments(source).into_iter().map(OsString::from));
+                let words = split_arguments(source);
+                if let [path] = words.as_slice()
+                    && local_input(path)
+                {
+                    head.extend(["-i".into(), path.as_str().into()]);
+                } else {
+                    head.extend(words.into_iter().map(OsString::from));
+                }
             }
             head
         }
@@ -426,3 +435,7 @@ fn whole_number(text: &str) -> Option<String> {
     let number = number.trim_start_matches('0');
     Some(if number.is_empty() { "0" } else { number }.to_owned())
 }
+
+#[cfg(test)]
+#[path = "menu_quoted_input_tests.rs"]
+mod quoted_input_tests;
