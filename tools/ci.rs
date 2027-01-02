@@ -370,7 +370,52 @@ fn verify() -> Result<()> {
     Ok(())
 }
 
+// Packaging must not authenticate files left by an earlier run.
+fn require_package_directory(path: &Path, empty: bool) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes junctions as well as symlinks.
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(format!(
+                "Package output path is a reparse point: {}",
+                path.display()
+            )
+            .into());
+        }
+    }
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(format!(
+            "Package output path must be a real directory: {}",
+            path.display()
+        )
+        .into());
+    }
+    if empty && fs::read_dir(path)?.next().transpose()?.is_some() {
+        return Err(format!(
+            "Package output directory is not empty: {}; move previous output aside before retrying",
+            path.display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn preflight_package_outputs(project: &Path) -> Result<()> {
+    require_package_directory(&project.join("dist"), true)?;
+    let work = project.join(".ci-work");
+    // Other CI evidence may already be present; do not traverse a linked parent.
+    require_package_directory(&work, false)?;
+    require_package_directory(&work.join("distribution"), true)
+}
+
 fn package() -> Result<()> {
+    preflight_package_outputs(&root())?;
     let target = std::env::var("CARGO_BUILD_TARGET").ok();
     let mut directory = root().join("target");
     if let Some(target) = &target {
