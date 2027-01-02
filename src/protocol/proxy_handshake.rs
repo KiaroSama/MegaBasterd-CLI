@@ -62,7 +62,7 @@ pub fn connect(
         return Err(Error::protocol("CONNECT proxy status is malformed"));
     }
     match status.next() {
-        Some("200") => (),
+        Some(code) if matches!(code.as_bytes(), [b'2', b'0'..=b'9', b'0'..=b'9']) => (),
         Some("407") => {
             return Err(Error::Auth(
                 "CONNECT proxy authentication was rejected".into(),
