@@ -494,6 +494,7 @@ fn structured(
                     &context.control,
                 )
                 .map_err(Error::transfer)?;
+                journal.validate_file_receipt(&entry.relative, &uploaded.handle)?;
                 finalize(
                     context,
                     command,
