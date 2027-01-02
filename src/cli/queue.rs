@@ -184,6 +184,8 @@ fn run_inner(
             })
             .transpose()?;
         let mut executed = false;
+        let mut returned_definite_failure = false;
+        let mut heartbeat_completed = false;
         let execution = (|| {
             let mut heartbeat = Heartbeat::start(queue, &claim.item, control, timing)?;
             let result = (|| {
@@ -193,10 +195,15 @@ fn run_inner(
                     return Err(Error::Busy("Queue lease was lost before execution".into()));
                 }
                 executed = true;
-                let result = catch_unwind(AssertUnwindSafe(|| execute(&claim.item, &payload)))
-                    .unwrap_or_else(|_| {
-                        Err(Error::protocol("Queue transfer executor was interrupted"))
-                    });
+                let result = catch_unwind(AssertUnwindSafe(|| execute(&claim.item, &payload)));
+                returned_definite_failure = matches!(
+                    &result,
+                    Ok(Err(error))
+                        if !matches!(error, Error::Canceled | Error::Corrupt(_) | Error::AmbiguousMutation(_))
+                );
+                let result = result.unwrap_or_else(|_| {
+                    Err(Error::protocol("Queue transfer executor was interrupted"))
+                });
                 if matches!(&result, Err(error) if !matches!(error, Error::Canceled)) {
                     summary.failed += 1;
                 }
@@ -204,6 +211,7 @@ fn run_inner(
             })();
             // Do not stop heartbeating until the synchronous executor has returned/reaped its workers.
             heartbeat.finish()?;
+            heartbeat_completed = true;
             result
         })();
         match execution {
@@ -231,6 +239,15 @@ fn run_inner(
                 return Err(Error::Canceled);
             }
             Err(error) => {
+                let definite_failure = returned_definite_failure && heartbeat_completed;
+                if definite_failure && control.is_canceled() {
+                    // User cancellation must not make a known failed transfer automatically runnable.
+                    queue.finish(&claim.item, JobStatus::Failed, Some(&error.to_string()))?;
+                    if let (Some(progress), Some(row)) = (progress, row) {
+                        let _ = progress.status(row, Status::Failed);
+                    }
+                    return Err(error);
+                }
                 if let (Some(progress), Some(row)) = (progress, row) {
                     progress.status(
                         row,
@@ -243,12 +260,15 @@ fn run_inner(
                 }
                 // Heartbeat/corruption/ownership failures abort the run, never claim more work.
                 if !executed
-                    || control.is_canceled()
+                    || (control.is_canceled() && !definite_failure)
                     || matches!(&error, Error::Corrupt(_) | Error::AmbiguousMutation(_))
                 {
                     return Err(error);
                 }
                 queue.finish(&claim.item, JobStatus::Failed, Some(&error.to_string()))?;
+                if definite_failure && control.is_canceled() {
+                    return Err(error);
+                }
             }
         }
     }
