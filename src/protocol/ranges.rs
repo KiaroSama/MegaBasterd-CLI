@@ -143,10 +143,17 @@ pub fn validate_response(
             "CDN did not honor the exact requested Range",
         ));
     }
-    let content = headers
-        .get(reqwest::header::CONTENT_RANGE)
+    let content_ranges = headers.get_all(reqwest::header::CONTENT_RANGE);
+    let mut content_ranges = content_ranges.iter();
+    let content = content_ranges
+        .next()
         .and_then(|h| h.to_str().ok())
         .ok_or_else(|| Error::protocol("CDN range reply has no Content-Range"))?;
+    if content_ranges.next().is_some() {
+        return Err(Error::protocol(
+            "CDN range reply has multiple Content-Range fields",
+        ));
+    }
     let (unit, value) = content
         .split_once(' ')
         .ok_or_else(|| Error::protocol("Content-Range is malformed"))?;
