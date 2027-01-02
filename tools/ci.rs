@@ -370,10 +370,39 @@ fn verify() -> Result<()> {
     Ok(())
 }
 
+fn native_distribution_target(os: &str, arch: &str) -> Result<&'static str> {
+    Ok(match (os, arch) {
+        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        _ => return Err("Unsupported native distribution target".into()),
+    })
+}
+
+fn package_target_suffix<'a>(
+    target: Option<&'a str>,
+    native: &'a str,
+    compiled_target: &str,
+) -> Result<Option<&'a str>> {
+    match target {
+        // Cargo substitutes the host triple, not a literal "host-tuple" path.
+        Some("host-tuple") if compiled_target == native => Ok(Some(native)),
+        Some("host-tuple") => Err("Unsupported native host-tuple distribution target".into()),
+        other => Ok(other),
+    }
+}
+
+#[cfg(test)]
+#[path = "ci_host_tuple_tests.rs"]
+mod host_tuple_tests;
+
 fn package() -> Result<()> {
+    let native = native_distribution_target(std::env::consts::OS, std::env::consts::ARCH)?;
     let target = std::env::var("CARGO_BUILD_TARGET").ok();
+    let target = package_target_suffix(target.as_deref(), native, env!("MBCLI_XTASK_TARGET"))?;
     let mut directory = root().join("target");
-    if let Some(target) = &target {
+    if let Some(target) = target {
         directory.push(target);
     }
     directory.push("release");
@@ -503,16 +532,9 @@ fn package() -> Result<()> {
     fs::write(destination.join("SHA256SUMS"), hashes)?;
     // Actions' outer ZIP normalizes Unix permissions. A tar payload retains the
     // executable modes of the actual native aliases across artifact download.
-    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
-        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
-        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
-        _ => return Err("Unsupported native distribution target".into()),
-    };
     let archives = root().join(".ci-work/distribution");
     fs::create_dir_all(&archives)?;
-    let name = format!("megabasterd-cli-2.0.2-{target}.tar.gz");
+    let name = format!("megabasterd-cli-2.0.2-{native}.tar.gz");
     let archive = archives.join(&name);
     output(
         Command::new("tar")
