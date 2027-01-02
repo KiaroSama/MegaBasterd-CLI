@@ -232,27 +232,56 @@ pub fn execute(
     let (succeeded, failed) = counts.into_inner().map_err(poisoned)?;
     let errors = errors.into_inner().map_err(poisoned)?;
     let worker_failed = !errors.is_empty() || !pending.into_inner().map_err(poisoned)?.is_empty();
-    for error in &errors {
-        context.output.message("ERROR", &error.to_string())?;
+    let report = (|| -> Result<()> {
+        for error in &errors {
+            context.output.message("ERROR", &error.to_string())?;
+        }
+        if let Err(error) = hooks::after_batch(
+            if batch_command {
+                context.config.all_finished_command.as_deref()
+            } else {
+                None
+            },
+            "upload",
+            succeeded,
+            failed,
+            &context.control,
+            &context.output,
+        ) {
+            context
+                .output
+                .message("WARNING", &format!("All-finished command failed: {error}"))?;
+        }
+        Ok(())
+    })();
+    finish_batch(
+        errors,
+        failed != 0 || worker_failed,
+        report,
+        || progress.close(failed == 0 && !worker_failed),
+        || context.control.is_canceled(),
+    )
+}
+
+fn finish_batch(
+    mut errors: Vec<Error>,
+    failed: bool,
+    report: Result<()>,
+    close: impl FnOnce() -> Result<bool>,
+    canceled: impl FnOnce() -> bool,
+) -> Result<i32> {
+    // A recorded uncertain mutation requires reconciliation even if another
+    // worker failed, cancellation arrived, or final reporting failed.
+    if let Some(index) = errors
+        .iter()
+        .position(|error| matches!(error, Error::AmbiguousMutation(_)))
+    {
+        let _ = close();
+        return Err(errors.remove(index));
     }
-    if let Err(error) = hooks::after_batch(
-        if batch_command {
-            context.config.all_finished_command.as_deref()
-        } else {
-            None
-        },
-        "upload",
-        succeeded,
-        failed,
-        &context.control,
-        &context.output,
-    ) {
-        context
-            .output
-            .message("WARNING", &format!("All-finished command failed: {error}"))?;
-    }
-    let closed = progress.close(failed == 0 && !worker_failed);
-    if context.control.is_canceled() && (failed != 0 || worker_failed) {
+    report?;
+    let closed = close();
+    if canceled() && failed {
         return Err(Error::Canceled);
     }
     if let Some(error) = errors.into_iter().next() {
@@ -260,6 +289,10 @@ pub fn execute(
     }
     Ok(if closed? { 0 } else { 1 })
 }
+
+#[cfg(test)]
+#[path = "upload_batch_tests.rs"]
+mod batch_tests;
 
 #[allow(
     clippy::too_many_arguments,
