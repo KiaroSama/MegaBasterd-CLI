@@ -40,7 +40,13 @@ impl Saved {
                     || !valid_handle(handle)
                     || parent(path).is_some_and(|parent| !self.folders.contains_key(parent))
             })
-            || self.folders.values().collect::<BTreeSet<_>>().len() != self.folders.len()
+            || self
+                .folders
+                .values()
+                .chain(self.finalized_files.values())
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.folders.len() + self.finalized_files.len()
             || self.pending.as_ref().is_some_and(|path| {
                 !normal_relative(path)
                     || self.folders.contains_key(path)
@@ -68,6 +74,7 @@ pub struct Journal {
     saved: Saved,
     directories: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
+    handles: BTreeSet<String>,
     _operation: Option<LockedStore>,
 }
 
@@ -167,12 +174,19 @@ impl Journal {
         if saved.pending.is_some() {
             return Err(Error::AmbiguousMutation("upload tree"));
         }
+        let handles = saved
+            .folders
+            .values()
+            .chain(saved.finalized_files.values())
+            .cloned()
+            .collect();
         store.save(&saved)?;
         Ok(Self {
             store,
             saved,
             directories,
             files,
+            handles,
             _operation: fence,
         })
     }
@@ -207,12 +221,7 @@ impl Journal {
         self.saved.pending = Some(path.to_owned());
         self.store.save(&self.saved)?;
         let handle = match create() {
-            Ok(handle)
-                if valid_handle(&handle)
-                    && !self.saved.folders.values().any(|old| old == &handle) =>
-            {
-                handle
-            }
+            Ok(handle) if valid_handle(&handle) && !self.handles.contains(&handle) => handle,
             Err(error @ Error::Mega { .. }) => {
                 self.saved.pending = None;
                 if self.store.save(&self.saved).is_err() {
@@ -230,11 +239,12 @@ impl Journal {
             self.saved.pending = Some(path.to_owned());
             return Err(Error::AmbiguousMutation("upload tree"));
         }
+        self.handles.insert(handle.clone());
         Ok(handle)
     }
 
-    /// Called only after Uploaded::finalize durably fenced the actual per-file side effects.
-    pub fn file_finished(&mut self, path: &Path, handle: &str) -> Result<()> {
+    /// Check receipt identity before any optional finalization side effects.
+    pub fn validate_file_receipt(&self, path: &Path, handle: &str) -> Result<()> {
         if !self.files.contains(path)
             || !valid_handle(handle)
             || parent(path).is_none_or(|parent| !self.saved.folders.contains_key(parent))
@@ -252,6 +262,18 @@ impl Journal {
                 ))
             };
         }
+        if self.handles.contains(handle) {
+            return Err(Error::AmbiguousMutation("upload tree"));
+        }
+        Ok(())
+    }
+
+    /// Called only after Uploaded::finalize durably fenced the actual per-file side effects.
+    pub fn file_finished(&mut self, path: &Path, handle: &str) -> Result<()> {
+        self.validate_file_receipt(path, handle)?;
+        if self.saved.finalized_files.contains_key(path) {
+            return Ok(());
+        }
         self.saved
             .finalized_files
             .insert(path.to_owned(), handle.to_owned());
@@ -259,6 +281,7 @@ impl Journal {
             self.saved.finalized_files.remove(path);
             return Err(Error::AmbiguousMutation("upload tree"));
         }
+        self.handles.insert(handle.to_owned());
         Ok(())
     }
 
