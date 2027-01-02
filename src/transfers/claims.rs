@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error, Result};
 use crate::platform::secure_files::OutputDirectory;
 
+const CLAIM_SUFFIX: &str = ".mbclaim";
+
 pub struct Claim {
     pub directory: OutputDirectory,
     pub name: OsString,
@@ -29,6 +31,20 @@ impl Claim {
         let name = destination
             .file_name()
             .ok_or_else(|| Error::invalid("Destination has no filename"))?;
+        let name_bytes = name.as_encoded_bytes();
+        // Win32 may normalize trailing ASCII spaces and dots from a filename.
+        #[cfg(windows)]
+        let name_bytes = &name_bytes[..name_bytes
+            .iter()
+            .rposition(|byte| !matches!(*byte, b' ' | b'.'))
+            .map_or(0, |index| index + 1)];
+        if name_bytes[name_bytes.len().saturating_sub(CLAIM_SUFFIX.len())..]
+            .eq_ignore_ascii_case(CLAIM_SUFFIX.as_bytes())
+        {
+            return Err(Error::invalid(
+                "Destination filename uses the reserved .mbclaim lock suffix",
+            ));
+        }
         let directory = OutputDirectory::ensure(parent)?;
         for counter in 0..10_000u32 {
             let candidate = if counter == 0 {
@@ -43,7 +59,7 @@ impl Claim {
             };
             let path = parent.join(&candidate);
             let mut sidecar = candidate.clone();
-            sidecar.push(".mbclaim");
+            sidecar.push(CLAIM_SUFFIX);
             let lock = match directory.open_file(&sidecar, true) {
                 Ok(file) => file,
                 Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
