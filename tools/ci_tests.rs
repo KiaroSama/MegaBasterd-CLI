@@ -27,6 +27,26 @@ fn bounded_child_fixture() {
 }
 
 #[test]
+fn media_version_requires_the_pinned_token() {
+    for name in ["ffmpeg", "ffprobe"] {
+        for token in ["9.0.2", "9.0.2-essentials_build-www.gyan.dev"] {
+            assert!(media_version_matches(
+                name,
+                &format!("{name} version {token} Copyright fixture\nconfiguration: fixture")
+            ));
+        }
+        for token in ["9.0.20", "9.0.2junk", "9.0.2.1", "9.0.2-", "9.0.3", ""] {
+            assert!(!media_version_matches(
+                name,
+                &format!("{name} version {token}\nconfiguration: fixture")
+            ));
+        }
+        assert!(!media_version_matches(name, &format!("{name} version \n9.0.2")));
+        assert!(!media_version_matches(name, "other version 9.0.2"));
+    }
+}
+
+#[test]
 fn harness_owner_preserves_streams_exit_and_rejects_expired_children() {
     let command = |mode: &str| {
         let mut command = Command::new(std::env::current_exe().unwrap());
