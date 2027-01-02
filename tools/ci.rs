@@ -580,6 +580,22 @@ fn notice_files(
     Ok(())
 }
 
+// Accept the pinned version token, including build suffixes on packaged binaries.
+fn media_version_matches(name: &str, output: &str) -> bool {
+    let prefix = format!("{name} version ");
+    output
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix(&prefix))
+        .and_then(|rest| rest.split_ascii_whitespace().next())
+        .is_some_and(|version| {
+            version == "9.0.2"
+                || version
+                    .strip_prefix("9.0.2-")
+                    .is_some_and(|suffix| !suffix.is_empty())
+        })
+}
+
 fn media() -> Result<()> {
     let work = root().join(".ci-work/media");
     let bin = work.join("bin");
@@ -663,7 +679,7 @@ fn media() -> Result<()> {
     for name in ["ffmpeg", "ffprobe"] {
         let binary = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         let version = output(Command::new(&binary).arg("-version"))?;
-        if !String::from_utf8(version.stdout)?.starts_with(&format!("{name} version 9.0.2")) {
+        if !media_version_matches(name, &String::from_utf8(version.stdout)?) {
             return Err("Media version differs".into());
         }
         let protocols = output(Command::new(binary).args(["-hide_banner", "-protocols"]))?;
