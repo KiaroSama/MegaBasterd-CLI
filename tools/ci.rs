@@ -158,7 +158,37 @@ fn ledger() -> Result<Value> {
     Ok(ledger)
 }
 
+// A failed rerun must not leave successful evidence from an earlier invocation.
+fn clear_verification_evidence(work: &Path) -> Result<()> {
+    let metadata = match fs::symlink_metadata(work) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes junctions as well as symlinks.
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err("Verification work directory is a reparse point".into());
+        }
+    }
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Verification work path must be a real directory".into());
+    }
+    for name in ["receipt.json", "source-contracts.xml"] {
+        match fs::remove_file(work.join(name)) {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 fn verify() -> Result<()> {
+    let work = root().join(".ci-work");
+    clear_verification_evidence(&work)?;
     let revision = output(
         Command::new("git")
             .current_dir(root())
@@ -216,7 +246,6 @@ fn verify() -> Result<()> {
     if harnesses.len() < 100 {
         return Err("Native harness inventory unexpectedly shrank".into());
     }
-    let work = root().join(".ci-work");
     fs::create_dir_all(work.join("runtime space/User"))?;
     fs::create_dir_all(work.join("results"))?;
     let mut passed = BTreeMap::<String, BTreeSet<String>>::new();
