@@ -19,6 +19,51 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
+// A missing cache member may be rebuilt, but a linked or nonregular slot is not owned media.
+fn media_cache_entry(path: &Path, directory: bool) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes junctions as well as symlinks.
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(format!("Media cache path is a reparse point: {}", path.display()).into());
+        }
+    }
+    let expected_type = if directory {
+        metadata.is_dir()
+    } else {
+        metadata.is_file()
+    };
+    if metadata.file_type().is_symlink() || !expected_type {
+        return Err(format!("Unexpected media cache path type: {}", path.display()).into());
+    }
+    Ok(true)
+}
+
+fn media_cache_members(project: &Path) -> Result<[bool; 2]> {
+    let work_root = project.join(".ci-work");
+    let work = work_root.join("media");
+    let bin = work.join("bin");
+    for directory in [&work_root, &work, &bin] {
+        media_cache_entry(directory, true)?;
+    }
+    Ok([
+        media_cache_entry(
+            &bin.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)),
+            false,
+        )?,
+        media_cache_entry(
+            &bin.join(format!("ffprobe{}", std::env::consts::EXE_SUFFIX)),
+            false,
+        )?,
+    ])
+}
+
 fn output(command: &mut Command) -> Result<Output> {
     let result = command.output()?;
     if !result.status.success() {
@@ -581,11 +626,13 @@ fn notice_files(
 }
 
 fn media() -> Result<()> {
-    let work = root().join(".ci-work/media");
+    let project = root();
+    let present = media_cache_members(&project)?;
+    let work = project.join(".ci-work/media");
     let bin = work.join("bin");
     fs::create_dir_all(&bin)?;
     let executable = bin.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
-    if !executable.is_file() {
+    if !present.into_iter().all(|member| member) {
         let (url, hash, name) = if cfg!(windows) {
             (
                 "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip",
@@ -629,8 +676,10 @@ fn media() -> Result<()> {
         )?;
         if cfg!(windows) {
             let source = work.join("ffmpeg-9.0.2-essentials_build/bin");
-            for name in ["ffmpeg.exe", "ffprobe.exe"] {
-                fs::copy(source.join(name), bin.join(name))?;
+            for (name, exists) in ["ffmpeg.exe", "ffprobe.exe"].into_iter().zip(present) {
+                if !exists {
+                    fs::copy(source.join(name), bin.join(name))?;
+                }
             }
         } else {
             let configure = work.join("ffmpeg-9.0.2/configure");
