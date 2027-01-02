@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Queue size is an observed admission-time display snapshot, not an execution constraint.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 use crate::{
@@ -21,7 +20,10 @@ struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Capture {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("Queue fixture output lock poisoned"))?
+            .write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -35,12 +37,14 @@ fn command(context: &mut Context, arguments: &[OsString]) -> Result<()> {
             .into_iter()
             .chain(arguments.iter().cloned()),
     )
-    .unwrap();
+    .map_err(|error| Error::invalid(error.to_string()))?;
     let Some(Command::Queue(command)) = cli.command else {
-        panic!("queue command did not parse");
+        return Err(Error::invalid("Queue fixture command did not parse"));
     };
     handle(context, command, |_, _, _, _| {
-        panic!("offline queue display fixture must not execute transfers")
+        Err(Error::invalid(
+            "Offline queue display fixture must not execute transfers",
+        ))
     })
 }
 
@@ -96,7 +100,10 @@ fn queued_upload_size_is_admission_snapshot_and_survives_reopen_and_retry() -> R
     let capture = Capture::default();
     context.output = Output::with_writers(false, true, capture.clone(), Vec::new());
     command(&mut context, &["list".into()])?;
-    let stdout = capture.0.lock().unwrap();
+    let stdout = capture
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("Queue fixture output lock poisoned"))?;
     let stdout = String::from_utf8_lossy(&stdout);
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines.len(), 5);
@@ -111,7 +118,9 @@ fn queued_upload_size_is_admission_snapshot_and_survives_reopen_and_retry() -> R
     // Only a controlled state transition; no actual transfer is invoked.
     assert!(reopened.remove(&old)?);
     let upload = &entries[1].id;
-    let claim = reopened.claim_next("size-regression")?.unwrap();
+    let claim = reopened
+        .claim_next("size-regression")?
+        .ok_or_else(|| Error::invalid("Expected pending upload claim"))?;
     assert_eq!(&claim.item.id, upload);
     reopened.finish(&claim.item, JobStatus::Failed, Some("synthetic test"))?;
     drop(claim);
