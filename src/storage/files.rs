@@ -345,6 +345,11 @@ impl LockedStore {
                 }
                 Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let file = self.directory.open_private(&backup, false)?;
+                    // A different length proves this private occupant cannot be our backup.
+                    // Do not read unrelated oversized files just to discover a collision.
+                    if file.metadata()?.len() != bytes.len() as u64 {
+                        continue;
+                    }
                     if read_bounded(&file, MAX_STORE_BYTES)?.as_slice() != bytes.as_slice() {
                         continue;
                     }
