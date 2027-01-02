@@ -1,4 +1,8 @@
-use std::{ffi::OsString, io::IsTerminal, path::Path};
+use std::{
+    ffi::OsString,
+    io::IsTerminal,
+    path::{Path, PathBuf},
+};
 
 use zeroize::Zeroizing;
 
@@ -8,6 +12,9 @@ mod account_tests;
 #[cfg(test)]
 #[path = "menu_flow_tests.rs"]
 mod flow_tests;
+#[cfg(test)]
+#[path = "menu_download_default_tests.rs"]
+mod download_default_tests;
 
 use super::menu_wizard::{self, Outcome, Wizard};
 use crate::error::Result;
@@ -139,22 +146,34 @@ fn run_in_context(
             &context.config.log_level
         })?;
         context.event("MENU", "Menu started", &serde_json::json!({}));
-        run_with(&context.output, &context.paths.output, read, |arguments| {
-            let mut forwarded = vec![OsString::from("mb")];
-            if cli.quiet {
-                forwarded.push("-q".into());
-            }
-            if cli.verbose > 0 {
-                forwarded.push(format!("-{}", "v".repeat(usize::from(cli.verbose))).into());
-            }
-            if cli.no_log_file {
-                forwarded.push("--no-log-file".into());
-            } else if cli.log_file {
-                forwarded.push("--log-file".into());
-            }
-            forwarded.extend(arguments.into_iter().skip(1));
-            dispatch(forwarded)
-        })
+        run_with_directory(
+            &context.output,
+            &context.paths.output,
+            || {
+                let (config, warnings) = context.config_store.load_for_command()?;
+                Ok((
+                    context.paths.download(&config.download_path).to_owned(),
+                    warnings,
+                ))
+            },
+            read,
+            |arguments| {
+                let mut forwarded = vec![OsString::from("mb")];
+                if cli.quiet {
+                    forwarded.push("-q".into());
+                }
+                if cli.verbose > 0 {
+                    forwarded.push(format!("-{}", "v".repeat(usize::from(cli.verbose))).into());
+                }
+                if cli.no_log_file {
+                    forwarded.push("--no-log-file".into());
+                } else if cli.log_file {
+                    forwarded.push("--log-file".into());
+                }
+                forwarded.extend(arguments.into_iter().skip(1));
+                dispatch(forwarded)
+            },
+        )
     })
     .unwrap_or_else(|diagnostic| {
         crate::terminal::panic_report::record(
@@ -175,9 +194,26 @@ fn run_in_context(
     result
 }
 
+#[cfg(test)]
 fn run_with(
     output: &Output,
     output_directory: &Path,
+    read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
+    dispatch: impl FnMut(Vec<OsString>) -> i32,
+) -> Result<()> {
+    run_with_directory(
+        output,
+        output_directory,
+        || Ok((output_directory.to_owned(), Vec::new())),
+        read,
+        dispatch,
+    )
+}
+
+fn run_with_directory(
+    output: &Output,
+    output_directory: &Path,
+    mut download_directory: impl FnMut() -> Result<(PathBuf, Vec<String>)>,
     mut read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
     mut dispatch: impl FnMut(Vec<OsString>) -> i32,
 ) -> Result<()> {
@@ -200,7 +236,14 @@ fn run_with(
                     3 => Wizard::Upload,
                     _ => Wizard::Advanced,
                 };
-                if !wizard_action(output, wizard, output_directory, &mut read, &mut dispatch)? {
+                if !wizard_action_with_directory(
+                    output,
+                    wizard,
+                    output_directory,
+                    &mut download_directory,
+                    &mut read,
+                    &mut dispatch,
+                )? {
                     return Ok(());
                 }
                 continue;
@@ -232,7 +275,14 @@ fn run_with(
                 _ => None,
             };
             let keep_menu = if let Some(wizard) = wizard {
-                wizard_action(output, wizard, output_directory, &mut read, &mut dispatch)?
+                wizard_action_with_directory(
+                    output,
+                    wizard,
+                    output_directory,
+                    &mut download_directory,
+                    &mut read,
+                    &mut dispatch,
+                )?
             } else {
                 generic_with(
                     output,
@@ -348,6 +398,35 @@ pub(super) fn split_arguments(text: &str) -> Vec<String> {
         words.push(word);
     }
     words
+}
+
+fn wizard_action_with_directory(
+    output: &Output,
+    wizard: Wizard,
+    output_directory: &Path,
+    download_directory: impl FnOnce() -> Result<(PathBuf, Vec<String>)>,
+    read: impl FnMut(&str, bool) -> Result<Option<Zeroizing<String>>>,
+    dispatch: impl FnMut(Vec<OsString>) -> i32,
+) -> Result<bool> {
+    if !matches!(wizard, Wizard::Download | Wizard::DownloadFolder) {
+        return wizard_action(output, wizard, output_directory, read, dispatch);
+    }
+    // Use a current, locked configuration snapshot for each folder-related wizard.
+    // Do not hold its lock across user input or child command dispatch.
+    let (directory, warnings) = match download_directory() {
+        Ok(loaded) => loaded,
+        Err(_) => {
+            output.message(
+                "WARNING",
+                "Cannot read the current download folder. Inspect or recover configuration in Settings, or retry once it is available.",
+            )?;
+            return Ok(true);
+        }
+    };
+    for warning in warnings {
+        output.message("WARNING", &warning)?;
+    }
+    wizard_action(output, wizard, &directory, read, dispatch)
 }
 
 fn wizard_action(
