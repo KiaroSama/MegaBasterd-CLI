@@ -135,6 +135,69 @@ impl ConfigStore {
         locked.save(&config)
     }
 
+    pub(crate) fn upsert_elc_host(&self, value: &str) -> Result<()> {
+        use serde_json::{Map, Value};
+
+        // Only the single-host structured wizard uses this operation. Explicit
+        // config set elc_accounts still replaces the complete map.
+        let invalid = || Error::invalid("Invalid ELC wizard input");
+        let input: Value = serde_json::from_str(value).map_err(|_| invalid())?;
+        let hosts = input.as_object().ok_or_else(invalid)?;
+        if hosts.len() != 1 {
+            return Err(invalid());
+        }
+        let (host, entry) = hosts.iter().next().ok_or_else(invalid)?;
+        let fields = entry.as_object().ok_or_else(invalid)?;
+        let user = fields
+            .get("user")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let api_key = fields
+            .get("api_key")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if host.trim().is_empty()
+            || user.trim().is_empty()
+            || api_key.trim().is_empty()
+            || fields.len() != 2
+        {
+            return Err(invalid());
+        }
+
+        let locked = self.store.lock()?;
+        let mut document = match Self::stored_value(&locked)? {
+            Some(value) => value,
+            None => Config::default().value()?,
+        };
+        let settings = document
+            .as_object_mut()
+            .ok_or_else(|| Error::Corrupt("Config root is not an object".into()))?;
+        let malformed =
+            || Error::invalid("Existing ELC configuration is invalid; inspect it before editing");
+        let hosts = settings
+            .entry("elc_accounts")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(malformed)?;
+        if !hosts.values().all(|entry| {
+            entry
+                .as_object()
+                .is_some_and(|fields| fields.values().all(Value::is_string))
+        }) {
+            return Err(malformed());
+        }
+        let fields = hosts
+            .entry(host.clone())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(malformed)?;
+        fields.insert("user".to_owned(), Value::String(user.to_owned()));
+        fields.insert("api_key".to_owned(), Value::String(api_key.to_owned()));
+        // Save the raw document so sibling hosts, additional fields and unknown
+        // settings survive this narrowly scoped edit.
+        locked.save(&document)
+    }
+
     pub fn migrate(&self) -> Result<Vec<String>> {
         let locked = self.store.lock()?;
         let Some(value) = Self::stored_value(&locked)? else {
