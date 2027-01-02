@@ -43,7 +43,7 @@ mb download [URL ...] [OPTIONS]
 | `-l`, `--limit KBPS` | Aggregate KiB/s cap; finite nonnegative, 0 unlimited. |
 | `-p`, `--password TEXT` | Protected-link password. |
 | `--no-verify` | Disable final disk MAC verification; reduces integrity assurance. |
-| `--overwrite`, `--force` | Permit replacement instead of unique-name preservation. |
+| `--overwrite`, `--force` | Permit replacement of existing files; refuse identical planned destinations within a batch. |
 | `--rename NAME` | Override a single file's local basename. |
 | `--proxy URL` | Explicit validated proxy for this invocation. |
 | `-i`, `--input-file PATH` | Existing UTF-8 link list or DLC input file. |

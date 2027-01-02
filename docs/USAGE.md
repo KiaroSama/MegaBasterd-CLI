@@ -75,7 +75,10 @@ remain failures, never successful partial files.
 Resume validates stored identity/coverage and rereads staged chunks; changed
 local bytes are not trusted just because a state document says they completed.
 Existing unrelated destinations receive unique names. `--overwrite`/`--force`
-explicitly allows replacement. `--no-verify` reduces integrity assurance and
+explicitly allows replacement of existing files. An overwrite-enabled batch
+with identical planned output paths is rejected before transferring files,
+rather than replacing one result with another. Omit `--overwrite` to retain
+unique-name handling. `--no-verify` reduces integrity assurance and
 should not be used to conceal a MAC mismatch. Complete chunk coverage is required
 in both modes; disabling MAC verification never turns cancellation or an incomplete
 transfer into a successful file.

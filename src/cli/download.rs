@@ -342,6 +342,10 @@ fn execute_with(
             }
         }
     }
+    folders::validate_overwrite_destinations(
+        options.overwrite,
+        transfers.iter().map(|(_, job)| job.destination.as_path()),
+    )?;
     let slots = (parallel as usize).min(transfers.len());
     if slots != 0 {
         options.workers = options.workers.min(MAX_CHUNK_WORKERS / slots as u32);
