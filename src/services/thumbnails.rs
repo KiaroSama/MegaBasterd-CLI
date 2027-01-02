@@ -304,7 +304,7 @@ fn media_thumbnail(
     } else {
         (0.0, Some("Video duration is unavailable; thumbnail uses the first frame instead of the 3% position.".to_owned()))
     };
-    let mut attempt = |hardware: &str| -> Result<process::ProcessOutput> {
+    let mut attempt = |hardware: &str, position: f64| -> Result<process::ProcessOutput> {
         let mut options = args(&[
             "-nostdin",
             "-hide_banner",
@@ -324,7 +324,7 @@ fn media_thumbnail(
             hardware,
         ]);
         if video {
-            options.extend(args(&["-ss", &format!("{seek:.3}")]));
+            options.extend(args(&["-ss", &format!("{position:.3}")]));
         }
         options.extend(args(&[
             "-i",
@@ -356,11 +356,21 @@ fn media_thumbnail(
             rewind_clone(input)?,
         )
     };
-    let mut output = attempt("auto")?;
+    let mut output = attempt("auto", seek)?;
     // ffmpeg auto selects a supported device and may itself use CPU when none is usable.
     if !output.status.success() {
-        output = attempt("none")?;
+        output = attempt("none", seek)?;
         let fallback = "GPU-assisted frame decode failed or is unsupported; thumbnail used the bounded CPU fallback.";
+        warning = Some(match warning {
+            Some(warning) => format!("{warning} {fallback}"),
+            None => fallback.into(),
+        });
+    }
+    // Sparse streams can report a long duration but have no decodable frame after the seek.
+    // A successful empty extraction is not usable output; try the first frame once.
+    if video && seek > 0.0 && output.status.success() && output.stdout.is_empty() {
+        output = attempt("none", 0.0)?;
+        let fallback = "No frame at the 3% position; thumbnail used the bounded first-frame CPU fallback.";
         warning = Some(match warning {
             Some(warning) => format!("{warning} {fallback}"),
             None => fallback.into(),
