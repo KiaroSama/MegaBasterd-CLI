@@ -233,7 +233,7 @@ Choose a writable installation directory or configure explicit locations.
 | `User/native-v2/Config/config.json` | Versioned native configuration. |
 | `User/native-v2/Data/` | Native vault, sessions, encrypted queue, proxy pool and transfer state. |
 | `User/native-v2/Logs/` | Private per-run diagnostic logs. |
-| `*.mbclaim` | Persistent advisory reservation sidecars; intentionally not unlinked. |
+| `*.mbclaim` | Persistent advisory reservation sidecars; intentionally not unlinked. The suffix is reserved for internal locks (ASCII case-insensitive). |
 
 `MEGABASTERD_PROJECT_ROOT` overrides the application root. `MEGABASTERD_USER_DIR`
 selects a base directory, with `native-v2` appended. `MEGABASTERD_LOG_DIR` selects

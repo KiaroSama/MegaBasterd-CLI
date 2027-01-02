@@ -34,6 +34,9 @@ use `0` for success, `1` for operation failure, `2` for invalid usage and `130` 
 cancellation. An explicit proxy takes precedence over an automatic pool. Proxy
 list source URLs containing credentials are refused before contact. Rate limits
 are immutable during an individual transfer; new settings apply to new transfers.
+Claim-managed output filenames ending in `.mbclaim` (ASCII case-insensitive) are now refused
+before creating destination directories, including Windows trailing-dot/space
+aliases. Choose a different output filename; existing sidecar locks are preserved.
 
 ## Tests
 
