@@ -286,6 +286,10 @@ mb queue add-upload archive.zip --account main
 mb queue run
 ```
 
+`queue list` shows the local file size observed when an upload was queued;
+zero may indicate an empty file or an unknown (including older) size. This is
+a display snapshot, not a transfer size check.
+
 Queue payloads are encrypted; jobs are claimed under cross-process locks and
 lease generations. A live owner's heartbeat cannot be stolen by a stale writer.
 Failed jobs require explicit `queue retry ITEM_ID` or `queue retry all`.

@@ -6,6 +6,9 @@ mod progress_tests;
 #[cfg(test)]
 #[path = "queue_runner_tests.rs"]
 mod runner_tests;
+#[cfg(test)]
+#[path = "queue_size_tests.rs"]
+mod size_tests;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -438,7 +441,7 @@ fn handle_with(
                 password: None,
                 error: None,
             };
-            let id = queue.add(JobType::Upload, &payload)?;
+            let id = queue.add_upload(&payload, metadata.len())?;
             context.event("queue", "Upload queued", &serde_json::json!({"job_id":id}));
             context.output.message(
                 "SUCCESS",
