@@ -77,3 +77,6 @@ fn synthetic_exif_orientation_is_applied_to_pixels_and_reported_dimensions() -> 
     }
     Ok(())
 }
+
+#[path = "common/private_tempfile.rs"]
+mod private_tempfile;
