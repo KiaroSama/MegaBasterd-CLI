@@ -11,7 +11,7 @@ use crate::error::{Error, Result, poisoned};
 use crate::protocol::{
     api::Api,
     link_services::{MegaCrypterResolution, Resolver},
-    links::{self, LinkType},
+    links::{self, LinkType, ParsedLink},
     metadata,
 };
 use crate::services::{hooks, local_crypto::open_source};
@@ -20,12 +20,17 @@ use crate::transfers::{
     control::RateLimiter,
     download::{self, DownloadOptions},
     folders::{self, Source, TransferJob},
+    planner::{self, Job},
     quota,
 };
 
 #[cfg(test)]
 #[path = "download_outcome_tests.rs"]
 mod outcome_tests;
+
+#[cfg(test)]
+#[path = "download_folder_rename_tests.rs"]
+mod folder_rename_tests;
 
 const MAX_LINKS: usize = 200_000;
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -165,10 +170,11 @@ fn prepare(
         }
         jobs = folders::select_jobs(jobs, &[], &[], Some(&chosen))?;
     }
+    let job_count = jobs.len();
     let jobs = jobs
         .into_iter()
         .map(|job| {
-            let destination = root.join(&job.relative);
+            let destination = folder_job_destination(root, &parsed, &job, job_count, rename);
             let item = progress.add(&job.relative.to_string_lossy(), job.node.size)?;
             Ok(TransferJob {
                 source: Source::FolderFile {
@@ -181,6 +187,24 @@ fn prepare(
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(Some(jobs))
+}
+
+fn folder_job_destination(
+    root: &Path,
+    parsed: &ParsedLink,
+    job: &Job,
+    job_count: usize,
+    rename: Option<&str>,
+) -> PathBuf {
+    let mut destination = root.join(&job.relative);
+    if parsed.kind == LinkType::FileInFolder
+        && job_count == 1
+        && parsed.subpath.as_deref() == Some(job.node.handle.as_str())
+        && let Some(rename) = rename
+    {
+        destination.set_file_name(planner::filename(rename));
+    }
+    destination
 }
 
 pub fn dispatch(context: &mut Context, command: Download) -> Result<i32> {
