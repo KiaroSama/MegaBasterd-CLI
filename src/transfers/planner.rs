@@ -22,9 +22,15 @@ pub fn filename(name: &str) -> String {
     }
     let base = cleaned.split('.').next().unwrap_or("").to_ascii_uppercase();
     if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((base.starts_with("COM") || base.starts_with("LPT"))
-            && base.len() == 4
-            && matches!(base.as_bytes()[3], b'1'..=b'9'))
+        || base
+            .strip_prefix("COM")
+            .or_else(|| base.strip_prefix("LPT"))
+            .is_some_and(|digit| {
+                matches!(
+                    digit,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
     {
         cleaned.insert(0, '_');
     }
