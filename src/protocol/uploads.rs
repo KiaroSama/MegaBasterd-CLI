@@ -7,6 +7,7 @@ pub const MAX_TOKEN_BYTES: usize = 4096;
 
 pub fn validate_token(token: &str) -> Result<()> {
     if token.is_empty()
+        || token == "0"
         || token.len() > MAX_TOKEN_BYTES
         || !token
             .bytes()
@@ -26,17 +27,19 @@ pub fn completion_token(body: &[u8], final_chunk: bool) -> Result<Option<String>
             "Upload completion response exceeds its size limit",
         ));
     }
-    if !body.is_empty() && !final_chunk {
-        return Err(Error::protocol(
-            "Upload completion token came from a nonfinal chunk",
-        ));
-    }
-    if body.is_empty() {
+    // The upload server may acknowledge a chunk with exactly one ASCII zero.
+    // Neither that acknowledgement nor an empty body is a final token.
+    if body.is_empty() || body == b"0" {
         return if final_chunk {
             Err(Error::protocol("Upload completed without a final token"))
         } else {
             Ok(None)
         };
+    }
+    if !final_chunk {
+        return Err(Error::protocol(
+            "Upload completion token came from a nonfinal chunk",
+        ));
     }
     let token = std::str::from_utf8(body)
         .map_err(|_| Error::protocol("Upload completion token is not ASCII"))?;
