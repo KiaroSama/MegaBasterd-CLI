@@ -58,3 +58,55 @@ fn harness_owner_preserves_streams_exit_and_rejects_expired_children() {
         "timeout"
     );
 }
+
+#[test]
+fn stale_verification_evidence_is_removed_before_preflight() -> Result<()> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "mb-ci-evidence-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&directory)?;
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let cleanup = Cleanup(directory);
+    let work = cleanup.0.join(".ci-work");
+    clear_verification_evidence(&work)?;
+    assert!(!work.exists());
+    fs::create_dir(&work)?;
+    fs::write(work.join("receipt.json"), b"old passing receipt")?;
+    fs::write(work.join("source-contracts.xml"), b"old passing report")?;
+    fs::write(work.join("resource-report.json"), b"preserved")?;
+    fs::create_dir(work.join("results"))?;
+    fs::write(work.join("results/test.txt"), b"preserved")?;
+    clear_verification_evidence(&work)?;
+    assert!(!work.join("receipt.json").exists());
+    assert!(!work.join("source-contracts.xml").exists());
+    assert_eq!(fs::read(work.join("resource-report.json"))?, b"preserved");
+    assert_eq!(fs::read(work.join("results/test.txt"))?, b"preserved");
+    clear_verification_evidence(&work)?;
+    fs::create_dir(work.join("receipt.json"))?;
+    assert!(clear_verification_evidence(&work).is_err());
+    assert!(work.join("receipt.json").is_dir());
+    let not_directory = cleanup.0.join("not-directory");
+    fs::write(&not_directory, b"preserved")?;
+    assert!(clear_verification_evidence(&not_directory).is_err());
+    assert_eq!(fs::read(not_directory)?, b"preserved");
+    #[cfg(unix)]
+    {
+        let target = cleanup.0.join("target");
+        fs::create_dir(&target)?;
+        fs::write(target.join("receipt.json"), b"preserved")?;
+        let alias = cleanup.0.join("alias");
+        std::os::unix::fs::symlink(&target, &alias)?;
+        assert!(clear_verification_evidence(&alias).is_err());
+        assert_eq!(fs::read(target.join("receipt.json"))?, b"preserved");
+    }
+    Ok(())
+}
