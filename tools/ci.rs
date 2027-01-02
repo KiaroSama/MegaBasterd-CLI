@@ -372,11 +372,9 @@ fn verify() -> Result<()> {
 
 fn package() -> Result<()> {
     let target = std::env::var("CARGO_BUILD_TARGET").ok();
-    let mut directory = root().join("target");
-    if let Some(target) = &target {
-        directory.push(target);
-    }
-    directory.push("release");
+    let metadata = output(cargo().args(["metadata", "--locked", "--format-version=1"]))?;
+    let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
+    let (directory, source_archive) = package_artifact_paths(&metadata, target.as_deref())?;
     let destination = root().join("dist");
     fs::create_dir_all(&destination)?;
     for name in ["mb", "mbcli", "megabasterd-cli"] {
@@ -386,8 +384,6 @@ fn package() -> Result<()> {
     for name in ["LICENSE", "ATTRIBUTION.md", "README.md"] {
         fs::copy(root().join(name), destination.join(name))?;
     }
-    let metadata = output(cargo().args(["metadata", "--locked", "--format-version=1"]))?;
-    let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
     let notices = destination.join("third-party");
     fs::create_dir_all(&notices)?;
     let mut index = Vec::new();
@@ -470,10 +466,7 @@ fn package() -> Result<()> {
         "megabasterd-cli",
     ]))?;
     print!("{}", String::from_utf8_lossy(&source.stderr));
-    fs::copy(
-        root().join("target/package/megabasterd-cli-2.0.2.crate"),
-        destination.join("megabasterd-cli-2.0.2.crate"),
-    )?;
+    fs::copy(source_archive, destination.join("megabasterd-cli-2.0.2.crate"))?;
     let signed = std::env::var("MBCLI_SIGN_RELEASE").as_deref() == Ok("1");
     let signing_script = root().join(".github/scripts/Sign-Release.ps1");
     if signed {
@@ -539,6 +532,23 @@ fn package() -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+// Cargo reports the effective artifact root for the same workspace/configuration.
+fn package_artifact_paths(metadata: &Value, target: Option<&str>) -> Result<(PathBuf, PathBuf)> {
+    let target_directory = metadata["target_directory"]
+        .as_str()
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .ok_or("Cargo metadata is missing an absolute target_directory")?;
+    let mut release = target_directory.to_owned();
+    if let Some(target) = target {
+        release.push(target);
+    }
+    Ok((
+        release.join("release"),
+        target_directory.join("package/megabasterd-cli-2.0.2.crate"),
+    ))
 }
 
 fn distribution_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -688,6 +698,10 @@ fn media() -> Result<()> {
 #[cfg(test)]
 #[path = "ci_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ci_package_target_tests.rs"]
+mod package_target_tests;
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
