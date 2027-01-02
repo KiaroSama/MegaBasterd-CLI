@@ -1,7 +1,9 @@
+use reqwest::header::InvalidHeaderValue;
+
 use super::{HeaderMap, HeaderValue, unexpected_content_encoding};
 
 #[test]
-fn identity_coding_accepts_only_ascii_case_variants() -> Result<(), reqwest::header::InvalidHeaderValue> {
+fn identity_coding_accepts_only_ascii_case_variants() -> Result<(), InvalidHeaderValue> {
     let mut headers = HeaderMap::new();
     assert!(!unexpected_content_encoding(&headers));
     for (value, unexpected) in [
