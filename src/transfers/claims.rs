@@ -23,6 +23,19 @@ impl Claim {
         } else {
             std::env::current_dir()?.join(destination)
         };
+        // Windows may trim trailing ASCII spaces and periods from an ordinary
+        // payload path. Appending a sidecar suffix first would preserve those
+        // characters inside the lock name, so refuse this ambiguous claim name.
+        if cfg!(windows)
+            && destination
+                .file_name()
+                .and_then(|name| name.as_encoded_bytes().last())
+                .is_some_and(|byte| matches!(*byte, b' ' | b'.'))
+        {
+            return Err(Error::invalid(
+                "Windows destination filename cannot end with a space or period; choose another name",
+            ));
+        }
         let parent = destination
             .parent()
             .ok_or_else(|| Error::invalid("Destination has no parent"))?;
