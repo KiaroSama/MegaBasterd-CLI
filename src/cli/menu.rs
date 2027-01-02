@@ -256,6 +256,11 @@ fn report(output: &Output, code: i32) -> Result<()> {
         &format!("Command finished with exit code {code}."),
     )
 }
+
+#[cfg(test)]
+#[path = "menu_ls_tests.rs"]
+mod ls_tests;
+
 fn generic_with(
     output: &Output,
     entry: &Entry,
@@ -267,11 +272,17 @@ fn generic_with(
         .map(std::ffi::OsString::from)
         .collect();
     if entry.arguments {
-        let Some(text) = read(&format!(
-            "Arguments for mb {} (0/back = cancel; --help lists options):",
-            entry.command.join(" ")
-        ))?
-        else {
+        let lists_drive = entry.command == ["ls"];
+        let question = if lists_drive {
+            "Arguments for mb ls (Enter lists Cloud Drive; 0/back = cancel; --help lists options):"
+                .to_owned()
+        } else {
+            format!(
+                "Arguments for mb {} (0/back = cancel; --help lists options):",
+                entry.command.join(" ")
+            )
+        };
+        let Some(text) = read(&question)? else {
             return Ok(false);
         };
         if text.trim().eq_ignore_ascii_case("exit") {
@@ -280,7 +291,7 @@ fn generic_with(
         if matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "back") {
             return Ok(true);
         }
-        if text.trim().is_empty() && entry.command.len() == 1 {
+        if text.trim().is_empty() && entry.command.len() == 1 && !lists_drive {
             output.message("WARNING", "No arguments entered.")?;
             return Ok(true);
         }
