@@ -116,6 +116,18 @@ fn drive(
     mut add: impl FnMut(&Queue, &QueuePayload) -> Result<String>,
 ) -> Result<()> {
     drive_with(context, queue, options, read, wait, |queue, payload| {
+        // Legacy fixture callbacks model explicit queue.add, not add_watch.
+        // Preserve their pending-source precheck; production uses the atomic
+        // Queue::add_watch path and never enters this test-only adapter.
+        for item in queue
+            .list()?
+            .iter()
+            .filter(|item| item.status == JobStatus::Pending)
+        {
+            if queue.payload(item)?.source == payload.source {
+                return Ok(None);
+            }
+        }
         add(queue, payload).map(Some)
     })
 }
